@@ -7,6 +7,7 @@
 
 #include "CrossPointSettings.h"
 #include "activities/Activity.h"
+#include "components/OptionSheet.h"
 #include "util/ButtonNavigator.h"
 
 enum class SettingType { TOGGLE, ENUM, ACTION, VALUE, STRING, TIMEZONE };
@@ -43,6 +44,7 @@ struct SettingInfo {
 
   const char* key = nullptr;             // JSON API key (nullptr for ACTION types)
   StrId category = StrId::STR_NONE_OPT;  // Category for web UI grouping
+  std::string labelOverride;             // Shown in place of the translated nameId when set
   bool obfuscated = false;               // Save/load via base64 obfuscation (passwords)
 
   // Direct char[] string fields (for settings stored in CrossPointSettings)
@@ -170,6 +172,13 @@ class SettingsActivity final : public Activity {
   void enterCategory(int categoryIndex);
   void toggleCurrentSetting();
   void rebuildSettingsLists();
+  void openSettingPicker();
+  void applyPickerChoice(int index);
+  void finishSettingChange(const SettingInfo& setting);
+  int listTop() const;
+  int listBottom() const;
+
+  OptionSheet picker_;
 
  public:
   explicit SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)

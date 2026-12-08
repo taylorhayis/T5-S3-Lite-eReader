@@ -13,6 +13,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/WifiRadio.h"
 
 namespace {
 CrossPointPosition makeLocalPositionWithParagraph(const int spineIndex, const int page, const int totalPages,
@@ -27,10 +28,7 @@ CrossPointPosition makeLocalPositionWithParagraph(const int spineIndex, const in
 
 void wifiOff() {
   ClockSync::stop();
-  WiFi.disconnect(false);
-  delay(100);
-  WiFi.mode(WIFI_OFF);
-  delay(100);
+  wifiRadioEnsureOff();
 }
 }  // namespace
 
@@ -222,6 +220,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
   const auto pageWidth = renderer.getScreenWidth();
 
   renderer.clearScreen();
+  drawWifiOnMark(renderer, pageWidth - 16, 15);
   renderer.drawCenteredText(UI_12_FONT_ID, 15, tr(STR_KOREADER_SYNC), true, EpdFontFamily::BOLD);
 
   if (state == NO_CREDENTIALS) {

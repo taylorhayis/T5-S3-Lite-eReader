@@ -1,6 +1,8 @@
 #include "SettingsActivity.h"
 
 #include <Board.h>
+
+#include <cstring>
 #include <GfxRenderer.h>
 #include <TimeZoneCatalog.h>
 
@@ -21,6 +23,8 @@
 #include "StatusBarSettingsActivity.h"
 #include "TimeZoneSelectActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "components/OptionSheet.h"
+#include "components/SettingChoices.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -91,7 +95,7 @@ void SettingsActivity::onEnter() {
 
   // Reset selection to first category
   selectedCategoryIndex = 0;
-  selectedSettingIndex = 0;
+  selectedSettingIndex = 1;
 
   rebuildSettingsLists();
 
@@ -105,7 +109,71 @@ void SettingsActivity::onExit() {
   UITheme::getInstance().reload();  // Re-apply theme in case it was changed
 }
 
+int SettingsActivity::listTop() const {
+  return 64 + 56 + 10;
+}
+
+int SettingsActivity::listBottom() const {
+  return renderer.getScreenHeight() - UITheme::getInstance().getMetrics().buttonHintsHeight - 8;
+}
+
+void SettingsActivity::openSettingPicker() {
+  const int index = selectedSettingIndex - 1;
+  if (currentSettings == nullptr || index < 0 || index >= settingsCount) return;
+  const auto& setting = (*currentSettings)[index];
+  if (!settingUsesChoiceList(setting)) return;
+  std::vector<std::string> labels;
+  int current = 0;
+  settingChoiceList(setting, labels, current);
+  picker_.open(settingLabel(setting), std::move(labels), current);
+}
+
+void SettingsActivity::finishSettingChange(const SettingInfo& setting) {
+  if (setting.valuePtr == &CrossPointSettings::backlightLevel) {
+    Board::setBacklightLevel(SETTINGS.backlightLevel);
+  } else if (setting.valuePtr == &CrossPointSettings::flipUi) {
+    display.setFlipOutput(SETTINGS.flipUi != 0);
+  }
+  if (setting.key != nullptr &&
+      (strcmp(setting.key, "fontFamily") == 0 || strcmp(setting.key, "systemFontFamily") == 0)) {
+    ensureSdFontLoaded();
+  }
+  SETTINGS.saveToFile();
+}
+
+void SettingsActivity::applyPickerChoice(const int index) {
+  const int settingIndex = selectedSettingIndex - 1;
+  if (currentSettings == nullptr || settingIndex < 0 || settingIndex >= settingsCount) {
+    picker_.close();
+    return;
+  }
+  auto& setting = (*currentSettings)[settingIndex];
+  if (applySettingChoice(setting, index)) {
+    finishSettingChange(setting);
+  }
+  picker_.close();
+}
+
 void SettingsActivity::loop() {
+  if (picker_.isOpen()) {
+    buttonNavigator.onNext([this] {
+      picker_.move(1);
+      requestUpdate();
+    });
+    buttonNavigator.onPrevious([this] {
+      picker_.move(-1);
+      requestUpdate();
+    });
+    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+      applyPickerChoice(picker_.confirm());
+      requestUpdate();
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+      picker_.close();
+      requestUpdate();
+    }
+    return;
+  }
+
   bool hasChangedCategory = false;
 
   // Handle actions with early return
@@ -183,34 +251,11 @@ void SettingsActivity::toggleCurrentSetting() {
 
   const auto& setting = (*currentSettings)[selectedSetting];
 
-  if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
-    // Toggle the boolean value using the member pointer
-    const bool currentValue = SETTINGS.*(setting.valuePtr);
-    SETTINGS.*(setting.valuePtr) = !currentValue;
-  } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
-    const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
-    SETTINGS.*(setting.valuePtr) = (currentValue + 1) % static_cast<uint8_t>(setting.enumValues.size());
-  } else if (setting.type == SettingType::ENUM && setting.valueGetter && setting.valueSetter) {
-    if (setting.nameId == StrId::STR_FONT_FAMILY) {
-      startActivityForResult(std::make_unique<FontSelectionActivity>(renderer, mappedInput, &sdFontSystem.registry()),
-                             [this](const ActivityResult&) {
-                               SETTINGS.saveToFile();
-                               rebuildSettingsLists();
-                             });
-      return;
-    }
-
-    const uint8_t optionCount = setting.enumStringValues.empty() ? static_cast<uint8_t>(setting.enumValues.size())
-                                                                 : static_cast<uint8_t>(setting.enumStringValues.size());
-    setting.valueSetter((setting.valueGetter() + 1) % optionCount);
-  } else if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
-    const int8_t currentValue = SETTINGS.*(setting.valuePtr);
-    if (currentValue + setting.valueRange.step > setting.valueRange.max) {
-      SETTINGS.*(setting.valuePtr) = setting.valueRange.min;
-    } else {
-      SETTINGS.*(setting.valuePtr) = currentValue + setting.valueRange.step;
-    }
-  } else if (setting.type == SettingType::TIMEZONE) {
+  if (settingUsesChoiceList(setting)) {
+    openSettingPicker();
+    return;
+  }
+  if (setting.type == SettingType::TIMEZONE) {
     startActivityForResult(std::make_unique<TimeZoneSelectActivity>(renderer, mappedInput),
                            [this](const ActivityResult&) { SETTINGS.saveToFile(); });
     return;
@@ -260,138 +305,121 @@ void SettingsActivity::toggleCurrentSetting() {
         break;
     }
     return;  // Results will be handled in the result handler, so we can return early here
-  } else {
-    return;
   }
-
-  if (setting.valuePtr == &CrossPointSettings::backlightLevel) {
-    Board::setBacklightLevel(SETTINGS.backlightLevel);
-  } else if (setting.valuePtr == &CrossPointSettings::flipUi) {
-    // Apply the 180° flip immediately (forces a full refresh) so the change is visible now.
-    display.setFlipOutput(SETTINGS.flipUi != 0);
-  }
-
-  SETTINGS.saveToFile();
 }
 
 bool SettingsActivity::onTouchTap(int16_t x, int16_t y) {
   const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int tabTop = metrics.topPadding + metrics.headerHeight;
-  const int tabBottom = tabTop + metrics.tabBarHeight;
-  if (y >= tabTop && y < tabBottom) {
-    const int tappedCategory = std::clamp((x * categoryCount) / std::max(1, pageWidth), 0, categoryCount - 1);
-    if (tappedCategory != selectedCategoryIndex) {
-      selectedCategoryIndex = tappedCategory;
-      switch (selectedCategoryIndex) {
-        case 0:
-          currentSettings = &displaySettings;
-          break;
-        case 1:
-          currentSettings = &readerSettings;
-          break;
-        case 2:
-          currentSettings = &controlsSettings;
-          break;
-        case 3:
-        default:
-          currentSettings = &systemSettings;
-          break;
-      }
-      settingsCount = static_cast<int>(currentSettings->size());
+  const int hintHeight = UITheme::getInstance().getMetrics().buttonHintsHeight;
+  if (picker_.isOpen()) {
+    const int hit = picker_.tap(renderer, x, y, hintHeight + 8);
+    if (hit == -2) {
+      picker_.close();
+    } else if (hit == -3) {
+      picker_.page(-1);
+    } else if (hit == -4) {
+      picker_.page(1);
+    } else if (hit >= 0) {
+      applyPickerChoice(hit);
     }
-    selectedSettingIndex = 0;
     requestUpdate();
     return true;
   }
 
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing;
-  const int contentHeight =
-      pageHeight -
-      (metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.buttonHintsHeight +
-       metrics.verticalSpacing * 2);
-  const int rowHeight = metrics.listRowHeight;
-  if (rowHeight <= 0 || y < contentTop || y >= contentTop + contentHeight) {
-    return false;
+  constexpr int tabTop = 64;
+  constexpr int tabHeight = 56;
+  if (y >= tabTop && y < tabTop + tabHeight) {
+    const int tappedCategory = std::clamp((x * categoryCount) / std::max(1, pageWidth), 0, categoryCount - 1);
+    selectedCategoryIndex = tappedCategory;
+    switch (selectedCategoryIndex) {
+      case 0:
+        currentSettings = &displaySettings;
+        break;
+      case 1:
+        currentSettings = &readerSettings;
+        break;
+      case 2:
+        currentSettings = &controlsSettings;
+        break;
+      default:
+        currentSettings = &systemSettings;
+        break;
+    }
+    settingsCount = static_cast<int>(currentSettings->size());
+    selectedSettingIndex = 1;
+    requestUpdate();
+    return true;
   }
 
-  const int pageItems = std::max(1, contentHeight / rowHeight);
-  const int row = (y - contentTop) / rowHeight;
-  const int selectedRowIndex = std::max(0, selectedSettingIndex - 1);
-  const int pageStartIndex = (selectedRowIndex / pageItems) * pageItems;
-  const int touchedSetting = pageStartIndex + row;
-  if (row < 0 || row >= pageItems || touchedSetting < 0 || touchedSetting >= settingsCount) {
-    return false;
+  const int listIndex = std::max(0, selectedSettingIndex - 1);
+  const BigPage page = layoutBigPage(listTop(), listBottom(), settingsCount, listIndex);
+  const PagerHit pager = pagerHitTest(renderer, page, x, y);
+  if (pager == PagerHit::Up || pager == PagerHit::Down) {
+    selectedSettingIndex = shiftBigPage(listIndex, settingsCount, pager == PagerHit::Up ? -1 : 1) + 1;
+    requestUpdate();
+    return true;
   }
-
-  selectedSettingIndex = touchedSetting + 1;
+  const int hit = bigButtonHit(renderer, page, x, y);
+  if (hit < 0) return true;
+  selectedSettingIndex = hit + 1;
   toggleCurrentSetting();
   requestUpdate();
   return true;
 }
 
 void SettingsActivity::render(RenderLock&&) {
-  renderer.clearScreen();
-
-  const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-
-  const auto& metrics = UITheme::getInstance().getMetrics();
-
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_SETTINGS_TITLE),
-                 CROSSPOINT_VERSION);
-
-  std::vector<TabInfo> tabs;
-  tabs.reserve(categoryCount);
-  for (int i = 0; i < categoryCount; i++) {
-    tabs.push_back({I18N.get(categoryNames[i]), selectedCategoryIndex == i});
+  const int hintHeight = UITheme::getInstance().getMetrics().buttonHintsHeight;
+  if (picker_.isOpen()) {
+    picker_.draw(renderer, hintHeight + 8);
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
+    return;
   }
-  GUI.drawTabBar(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight}, tabs,
-                 selectedSettingIndex == 0);
+
+  renderer.clearScreen();
+  const auto pageWidth = renderer.getScreenWidth();
+
+  const std::string heading = tr(STR_SETTINGS_TITLE);
+  renderer.drawText(NOTOSANS_18_FONT_ID, 16, 16, heading.c_str(), true, EpdFontFamily::BOLD);
+
+  constexpr int tabTop = 64;
+  constexpr int tabHeight = 52;
+  const int tabWidth = pageWidth / categoryCount;
+  for (int i = 0; i < categoryCount; ++i) {
+    const bool active = i == selectedCategoryIndex;
+    const int tabX = i * tabWidth;
+    if (active) {
+      renderer.fillRect(tabX + 8, tabTop + tabHeight - 4, tabWidth - 16, 4, true);
+    }
+    const char* label = I18N.get(categoryNames[i]);
+    const std::string shown = renderer.truncatedText(NOTOSANS_14_FONT_ID, label, tabWidth - 12, EpdFontFamily::BOLD);
+    const int textWidth = renderer.getTextWidth(NOTOSANS_14_FONT_ID, shown.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(NOTOSANS_14_FONT_ID, tabX + (tabWidth - textWidth) / 2, tabTop + 8, shown.c_str(), true,
+                      EpdFontFamily::BOLD);
+  }
 
   const auto& settings = *currentSettings;
-  GUI.drawList(
-      renderer,
-      Rect{0, metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing, pageWidth,
-           pageHeight - (metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.buttonHintsHeight +
-                         metrics.verticalSpacing * 2)},
-      settingsCount, selectedSettingIndex - 1,
-      [&settings](int index) { return std::string(I18N.get(settings[index].nameId)); }, nullptr, nullptr,
-      [&settings](int i) {
-        const auto& setting = settings[i];
-        std::string valueText = "";
-        if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
-          const bool value = SETTINGS.*(setting.valuePtr);
-          valueText = value ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
-        } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
-          const uint8_t value = SETTINGS.*(setting.valuePtr);
-          valueText = I18N.get(setting.enumValues[value]);
-        } else if (setting.type == SettingType::ENUM && setting.valueGetter) {
-          const uint8_t value = setting.valueGetter();
-          if (!setting.enumStringValues.empty() && value < setting.enumStringValues.size()) {
-            valueText = setting.enumStringValues[value];
-          } else if (value < setting.enumValues.size()) {
-            valueText = I18N.get(setting.enumValues[value]);
-          }
-        } else if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
-          valueText = std::to_string(SETTINGS.*(setting.valuePtr));
-        } else if (setting.type == SettingType::TIMEZONE) {
-          char name[TimeZoneCatalog::kMaxIdLength];
-          TimeZoneCatalog::formatDisplayName(SETTINGS.timeZoneId, name, sizeof(name));
-          valueText = name;
-        }
-        return valueText;
-      },
-      true);
+  const int listIndex = std::max(0, selectedSettingIndex - 1);
+  const BigPage page = layoutBigPage(listTop(), listBottom(), settingsCount, listIndex);
+  for (int row = 0; row < page.pageItems; ++row) {
+    const int index = page.pageStart + row;
+    const auto& setting = settings[index];
+    std::string value = settingCurrentLabel(setting);
+    if (value.empty() && setting.type == SettingType::TIMEZONE) {
+      char name[TimeZoneCatalog::kMaxIdLength];
+      TimeZoneCatalog::formatDisplayName(SETTINGS.timeZoneId, name, sizeof(name));
+      value = name;
+    }
+    const bool selected = selectedSettingIndex == index + 1;
+    drawBigButton(renderer, bigButtonRect(page, pageWidth, row), settingLabel(setting), value, selected);
+  }
+  drawPager(renderer, page);
 
-  // Draw help text
   const auto confirmLabel = (selectedSettingIndex == 0)
                                 ? I18N.get(categoryNames[(selectedCategoryIndex + 1) % categoryCount])
-                                : tr(STR_TOGGLE);
+                                : tr(STR_SELECT);
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-
-  // Keep settings interactions cleaner than FAST refresh without falling back to full flashing.
   renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
 }

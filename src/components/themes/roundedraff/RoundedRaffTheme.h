@@ -21,13 +21,12 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .scrollBarWidth = 4,
                                  .scrollBarRightOffset = 5,
                                  .homeTopPadding = 55,
-                                 // Smaller cover tile so the home menu sits higher (fits 5 items without overlap).
-                                 .homeCoverHeight = 300,
-                                 .homeCoverTileHeight = 350,
+                                 .homeCoverHeight = 480,
+                                 .homeCoverTileHeight = 548,
                                  .homeRecentBooksCount = 1,
-                                 .homeContinueReadingInMenu = true,
-                                 .homeMenuTopOffset = 20,
-                                 .buttonHintsHeight = 40,
+                                 .homeContinueReadingInMenu = false,
+                                 .homeMenuTopOffset = 8,
+                                 .buttonHintsHeight = 0,
                                  .sideButtonHintsWidth = 30,
                                  .progressBarHeight = 16,
                                  .progressBarMarginTop = 1,
@@ -36,8 +35,14 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardKeyWidth = 22,
                                  .keyboardKeyHeight = 30,
                                  .keyboardKeySpacing = 10,
+                                 .keyboardBottomKeyHeight = 35,
+                                 .keyboardBottomKeySpacing = 5,
                                  .keyboardBottomAligned = false,
-                                 .keyboardCenteredText = false};
+                                 .keyboardCenteredText = false,
+                                 .keyboardVerticalOffset = 0,
+                                 .keyboardTextFieldWidthPercent = 85,
+                                 .keyboardWidthPercent = 90,
+                                 .keyboardKeyCornerRadius = 6};
 }
 
 class RoundedRaffTheme : public BaseTheme {
@@ -50,9 +55,6 @@ class RoundedRaffTheme : public BaseTheme {
   void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                            int selectorIndex, bool& coverRendered, bool& coverBufferStored, bool& bufferRestored,
                            std::function<bool()> storeCoverBuffer) const override;
-  void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
-                      const std::function<std::string(int index)>& buttonLabel,
-                      const std::function<UIIcon(int index)>& rowIcon) const override;
   void drawList(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,
                 const std::function<std::string(int index)>& rowTitle,
                 const std::function<std::string(int index)>& rowSubtitle = nullptr,
@@ -62,5 +64,5 @@ class RoundedRaffTheme : public BaseTheme {
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                        const char* btn4) const override;
   std::array<Rect, 4> getButtonHintTouchBounds(const GfxRenderer& renderer) const override;
-  bool homeMenuShowsContinueReading() const { return true; }
+  bool homeMenuShowsContinueReading() const { return false; }
 };

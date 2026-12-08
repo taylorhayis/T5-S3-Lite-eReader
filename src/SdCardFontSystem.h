@@ -4,6 +4,7 @@
 #include <SdCardFontRegistry.h>
 
 #include <atomic>
+#include <string>
 
 class GfxRenderer;
 
@@ -51,5 +52,6 @@ class SdCardFontSystem {
  private:
   SdCardFontRegistry registry_;
   SdCardFontManager manager_;
+  std::string loadedSignature_;
   std::atomic<bool> registryDirty_{false};
 };

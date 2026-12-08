@@ -6,12 +6,15 @@
 #include <vector>
 
 #include "../Activity.h"
+#include "SettingsList.h"
+#include "components/OptionSheet.h"
 #include "util/ButtonNavigator.h"
 
 class EpubReaderMenuActivity final : public Activity {
  public:
   // Menu actions available from the reader menu.
   enum class MenuAction {
+    BACKLIGHT,
     SELECT_CHAPTER,
     FOOTNOTES,
     BOOKMARKS,
@@ -45,12 +48,26 @@ class EpubReaderMenuActivity final : public Activity {
   };
 
   static std::vector<MenuItem> buildMenuItems(bool hasFootnotes, bool hasBookmarks);
-  void confirmSelection();
+  enum class PickerTarget { None, Setting, Orientation, PageTurn, Backlight };
+
+  void confirmBookSelection();
+  void openPickerForSelection();
+  void applyPickerChoice(int index);
+  void closeMenu(bool cancelled);
+  std::string settingValue(const SettingInfo& setting) const;
+  int listTop() const;
+  int listBottom() const;
+  int itemCount() const;
 
   // Fixed menu layout
   const std::vector<MenuItem> menuItems;
 
   int selectedIndex = 0;
+  int tabIndex = 0;
+  bool settingsChanged = false;
+  PickerTarget pickerTarget = PickerTarget::None;
+  std::vector<SettingInfo> readerSettings;
+  OptionSheet picker_;
 
   ButtonNavigator buttonNavigator;
   std::string title = "Reader Menu";

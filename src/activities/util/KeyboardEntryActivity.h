@@ -16,7 +16,7 @@ struct KeyDef {
 
 enum class SpecialKeyType { Shift, Mode, Space, Del, Ok };
 
-enum class InputType { Text, Password, Url };
+enum class InputType { Text, Password, Url, Multiline };
 
 class KeyboardEntryActivity : public Activity {
  public:
@@ -74,6 +74,10 @@ class KeyboardEntryActivity : public Activity {
 
   void onComplete(std::string text);
   void onCancel();
+  // First key row, always seated on the bottom of the screen.
+  int keyboardKeyOriginY(int pageHeight) const;
+  void keyboardCloseButton(int pageWidth, int keyOriginY, int& x, int& y, int& size) const;
+  int textFieldTop() const;
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;

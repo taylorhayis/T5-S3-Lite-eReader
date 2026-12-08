@@ -14,10 +14,15 @@
 #include "KOReaderCredentialStore.h"
 #include "activities/settings/SettingsActivity.h"
 
-inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
-  SettingInfo setting =
-      SettingInfo::Enum(StrId::STR_FONT_FAMILY, &CrossPointSettings::fontFamily,
-                        {StrId::STR_NOTO_SERIF, StrId::STR_NOTO_SANS}, "fontFamily", StrId::STR_CAT_READER);
+enum class FontChoiceSlot { Reader, System };
+
+inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry, const FontChoiceSlot slot) {
+  const bool system = slot == FontChoiceSlot::System;
+  SettingInfo setting = SettingInfo::Enum(
+      StrId::STR_FONT_FAMILY, system ? &CrossPointSettings::systemFontFamily : &CrossPointSettings::fontFamily,
+      {StrId::STR_NOTO_SERIF, StrId::STR_NOTO_SANS}, system ? "systemFontFamily" : "fontFamily",
+      StrId::STR_CAT_READER);
+  if (system) setting.labelOverride = "System Font";
 
   if (registry == nullptr || registry->getFamilyCount() == 0) {
     return setting;
@@ -35,30 +40,34 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   setting.enumStringValues.insert(setting.enumStringValues.end(), sdFamilyNames.begin(), sdFamilyNames.end());
   setting.valuePtr = nullptr;
 
-  setting.valueGetter = [sdFamilyNames]() -> uint8_t {
-    if (SETTINGS.sdFontFamilyName[0] != '\0') {
+  setting.valueGetter = [sdFamilyNames, system]() -> uint8_t {
+    const char* sdName = system ? SETTINGS.sdSystemFontFamilyName : SETTINGS.sdFontFamilyName;
+    const uint8_t builtin = system ? SETTINGS.systemFontFamily : SETTINGS.fontFamily;
+    if (sdName[0] != '\0') {
       for (size_t i = 0; i < sdFamilyNames.size(); i++) {
-        if (sdFamilyNames[i] == SETTINGS.sdFontFamilyName) {
+        if (sdFamilyNames[i] == sdName) {
           return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i);
         }
       }
     }
-    return SETTINGS.fontFamily < CrossPointSettings::BUILTIN_FONT_COUNT ? SETTINGS.fontFamily
-                                                                        : CrossPointSettings::NOTOSERIF;
+    return builtin < CrossPointSettings::BUILTIN_FONT_COUNT ? builtin : CrossPointSettings::NOTOSERIF;
   };
 
-  setting.valueSetter = [sdFamilyNames](uint8_t value) {
+  setting.valueSetter = [sdFamilyNames, system](uint8_t value) {
+    char* sdName = system ? SETTINGS.sdSystemFontFamilyName : SETTINGS.sdFontFamilyName;
+    uint8_t& builtin = system ? SETTINGS.systemFontFamily : SETTINGS.fontFamily;
+    const size_t nameSize = system ? sizeof(SETTINGS.sdSystemFontFamilyName) : sizeof(SETTINGS.sdFontFamilyName);
     if (value < CrossPointSettings::BUILTIN_FONT_COUNT) {
-      SETTINGS.fontFamily = value;
-      SETTINGS.sdFontFamilyName[0] = '\0';
+      builtin = value;
+      sdName[0] = '\0';
       return;
     }
 
     const int sdIndex = value - CrossPointSettings::BUILTIN_FONT_COUNT;
     if (sdIndex >= 0 && sdIndex < static_cast<int>(sdFamilyNames.size())) {
-      strncpy(SETTINGS.sdFontFamilyName, sdFamilyNames[sdIndex].c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
-      SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
-      SETTINGS.fontFamily = CrossPointSettings::NOTOSERIF;
+      strncpy(sdName, sdFamilyNames[sdIndex].c_str(), nameSize - 1);
+      sdName[nameSize - 1] = '\0';
+      builtin = system ? CrossPointSettings::NOTOSANS : CrossPointSettings::NOTOSERIF;
     }
   };
 
@@ -248,7 +257,8 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   auto it = std::find_if(list.begin(), list.end(),
                          [](const SettingInfo& setting) { return setting.nameId == StrId::STR_FONT_FAMILY; });
   if (it != list.end()) {
-    *it = buildFontFamilySetting(registry);
+    *it = buildFontFamilySetting(registry, FontChoiceSlot::Reader);
+    list.insert(it + 1, buildFontFamilySetting(registry, FontChoiceSlot::System));
   }
   return list;
 }

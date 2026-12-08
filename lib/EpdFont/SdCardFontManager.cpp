@@ -101,38 +101,64 @@ bool SdCardFontManager::loadFontFile(const SdCardFontFamilyInfo& family, const S
   return true;
 }
 
-bool SdCardFontManager::loadFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
-                                   uint8_t readerFontSizeEnum, uint8_t uiContentPointSize) {
-  if (!loadedFamilyName_.empty()) {
-    unloadAll(renderer);
+bool SdCardFontManager::loadSelection(const SdCardFontFamilyInfo* readerFamily, uint8_t readerFontSizeEnum,
+                                      const SdCardFontFamilyInfo* systemFamily, GfxRenderer& renderer) {
+  struct Request {
+    const SdCardFontFamilyInfo* family;
+    const SdCardFontFileInfo* file;
+    uint8_t readerEnum;
+  };
+  std::vector<Request> wanted;
+  auto addFile = [&](const SdCardFontFamilyInfo* family, const SdCardFontFileInfo* file, uint8_t readerEnum) {
+    if (family == nullptr || file == nullptr) return;
+    for (auto& existing : wanted) {
+      if (existing.family->name == family->name && existing.file->pointSize == file->pointSize) {
+        if (existing.readerEnum == 0xFF) existing.readerEnum = readerEnum;
+        return;
+      }
+    }
+    wanted.push_back({family, file, readerEnum});
+  };
+
+  if (readerFamily != nullptr) {
+    addFile(readerFamily, selectReaderFile(*readerFamily, readerFontSizeEnum), readerFontSizeEnum);
+  }
+  if (systemFamily != nullptr) {
+    for (const uint8_t point : {static_cast<uint8_t>(12), static_cast<uint8_t>(14), static_cast<uint8_t>(16),
+                                static_cast<uint8_t>(18)}) {
+      addFile(systemFamily, selectClosestPointSizeFile(*systemFamily, point), 0xFF);
+    }
   }
 
-  const auto* readerFile = selectReaderFile(family, readerFontSizeEnum);
-  const auto* uiContentFile = selectClosestPointSizeFile(family, uiContentPointSize);
-  if (!readerFile || !uiContentFile) {
-    LOG_ERR("SDMGR", "Family %s has no files to load", family.name.c_str());
-    return false;
+  unloadAll(renderer);
+  if (wanted.empty()) {
+    return readerFamily == nullptr && systemFamily == nullptr;
   }
 
-  if (!loadFontFile(family, *readerFile, renderer, readerFontId_)) {
-    return false;
-  }
-
-  loadedReaderSizeEnum_ = readerFontSizeEnum;
-  loadedReaderPointSize_ = readerFile->pointSize;
-
-  if (uiContentFile->pointSize == readerFile->pointSize) {
-    uiContentFontId_ = readerFontId_;
-    loadedUiContentPointSize_ = readerFile->pointSize;
-  } else {
-    if (!loadFontFile(family, *uiContentFile, renderer, uiContentFontId_)) {
+  for (const auto& request : wanted) {
+    int fontId = 0;
+    if (!loadFontFile(*request.family, *request.file, renderer, fontId)) {
       unloadAll(renderer);
       return false;
     }
-    loadedUiContentPointSize_ = uiContentFile->pointSize;
+    loaded_.back().family = request.family->name;
+    loaded_.back().readerEnum = request.readerEnum;
+    if (request.readerEnum != 0xFF) {
+      readerFontId_ = fontId;
+      loadedReaderSizeEnum_ = request.readerEnum;
+      loadedReaderPointSize_ = request.file->pointSize;
+      loadedFamilyName_ = request.family->name;
+    }
   }
 
-  loadedFamilyName_ = family.name;
+  const SdCardFontFamilyInfo* uiFamily = systemFamily != nullptr ? systemFamily : readerFamily;
+  if (uiFamily != nullptr) {
+    if (const auto* uiFile = selectClosestPointSizeFile(*uiFamily, 12)) {
+      loadedUiContentPointSize_ = uiFile->pointSize;
+      uiContentFontId_ = fontIdForPointSize(uiFamily->name, 12);
+    }
+    if (loadedFamilyName_.empty()) loadedFamilyName_ = uiFamily->name;
+  }
   return true;
 }
 
@@ -151,18 +177,34 @@ void SdCardFontManager::unloadAll(GfxRenderer& renderer) {
   uiContentFontId_ = 0;
 }
 
-int SdCardFontManager::getFontId(const std::string& familyName, uint8_t fontSizeEnum) const {
-  if (familyName != loadedFamilyName_ || loaded_.empty()) return 0;
-  if (fontSizeEnum == kUiContentFontRole) {
-    return uiContentFontId_;
+int SdCardFontManager::fontIdForPointSize(const std::string& familyName, uint8_t pointSize) const {
+  int bestId = 0;
+  int bestDelta = 1000;
+  uint8_t bestSize = 0;
+  for (const auto& loaded : loaded_) {
+    if (loaded.family != familyName) continue;
+    const int delta = std::abs(static_cast<int>(loaded.size) - static_cast<int>(pointSize));
+    if (bestId == 0 || delta < bestDelta || (delta == bestDelta && loaded.size < bestSize)) {
+      bestId = loaded.fontId;
+      bestDelta = delta;
+      bestSize = loaded.size;
+    }
   }
-  if (fontSizeEnum == loadedReaderSizeEnum_) {
-    return readerFontId_;
+  return bestId;
+}
+
+int SdCardFontManager::getFontId(const std::string& familyName, uint8_t fontSizeEnum) const {
+  if (loaded_.empty()) return 0;
+  if (fontSizeEnum == kUiContentFontRole || fontSizeEnum >= 12) {
+    const uint8_t point = fontSizeEnum == kUiContentFontRole ? 12 : fontSizeEnum;
+    return fontIdForPointSize(familyName, point);
+  }
+  for (const auto& loaded : loaded_) {
+    if (loaded.family == familyName && loaded.readerEnum == fontSizeEnum) return loaded.fontId;
   }
   return 0;
 }
 
 int SdCardFontManager::getUiContentFontId(const std::string& familyName) const {
-  if (familyName != loadedFamilyName_ || loaded_.empty()) return 0;
-  return uiContentFontId_;
+  return fontIdForPointSize(familyName, 12);
 }

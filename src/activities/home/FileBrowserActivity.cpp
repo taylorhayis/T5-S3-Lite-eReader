@@ -8,9 +8,13 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cctype>
+#include <functional>
 
 #include "../util/ConfirmationActivity.h"
+#include "../util/KeyboardEntryActivity.h"
 #include "CrossPointSettings.h"
+#include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -18,6 +22,7 @@
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr char UTF8_ELLIPSIS[] = "\xE2\x80\xA6";
+constexpr int kTransferButtonHeight = 58;
 
 void appendTextKey(std::string& key, const std::string& text) {
   if (text.empty()) {
@@ -34,7 +39,71 @@ void recordRoleText(FontCacheManager* fcm, const int systemFontId, const TextRol
   }
   fcm->recordText(text, BaseTheme::resolveTextFontId(systemFontId, role), style);
 }
+
+std::string trimSpaces(std::string name) {
+  while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+  size_t start = 0;
+  while (start < name.size() && std::isspace(static_cast<unsigned char>(name[start]))) ++start;
+  return name.substr(start);
+}
+
+std::string sanitizeFileName(std::string name) {
+  name = trimSpaces(std::move(name));
+  std::string out;
+  out.reserve(name.size());
+  for (const char c : name) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' ||
+        c == '|') {
+      continue;
+    }
+    out.push_back(c);
+  }
+  if (out == "." || out == "..") return "";
+  return out;
+}
+
+bool equalIgnoreCase(std::string left, std::string right) {
+  std::transform(left.begin(), left.end(), left.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::transform(right.begin(), right.end(), right.begin(), [](unsigned char c) { return std::tolower(c); });
+  return left == right;
+}
+
+std::string cacheDirFor(const std::string& path) {
+  const char* prefix = nullptr;
+  if (FsHelpers::hasEpubExtension(path)) {
+    prefix = "epub_";
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    prefix = "xtc_";
+  } else if (FsHelpers::hasTxtExtension(path) || FsHelpers::hasMarkdownExtension(path)) {
+    prefix = "txt_";
+  }
+  if (prefix == nullptr) return "";
+  return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
+}
 }  // namespace
+
+Rect FileBrowserActivity::transferButtonRect() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int y = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  constexpr int side = 14;
+  return Rect{side, y, std::max(0, renderer.getScreenWidth() - side * 2), kTransferButtonHeight};
+}
+
+int FileBrowserActivity::listContentTop() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  int top = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  if (showsTransferButton()) top += kTransferButtonHeight + metrics.verticalSpacing;
+  return top;
+}
+
+int FileBrowserActivity::pageItemCount() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
+  const int pathReserved = pathLineHeight + metrics.verticalSpacing;
+  const int transferReserved = showsTransferButton() ? kTransferButtonHeight + metrics.verticalSpacing : 0;
+  return std::max(1, UITheme::getNumberOfItemsPerPage(renderer, true, false, true, false, pathReserved + transferReserved));
+}
 
 void FileBrowserActivity::loadFiles() {
   files.clear();
@@ -77,6 +146,7 @@ void FileBrowserActivity::onEnter() {
   Activity::onEnter();
 
   selectorIndex = 0;
+  fileActions_.close();
   lastVisibleTextPrewarmKey.clear();
 
   // If Confirm was held while this activity opened (typical when launched from a menu), ignore
@@ -147,46 +217,163 @@ void FileBrowserActivity::openSelectedEntry() {
   }
 }
 
-void FileBrowserActivity::confirmDeleteSelectedFile() {
+void FileBrowserActivity::deleteSelectedFile() {
   if (files.empty() || selectorIndex >= files.size()) return;
 
   const std::string& entry = files[selectorIndex];
-  const bool isDirectory = (entry.back() == '/');
-  if (isDirectory) return;
+  if (entry.back() == '/') return;
 
   std::string cleanBasePath = basepath;
   if (cleanBasePath.back() != '/') cleanBasePath += "/";
   const std::string fullPath = cleanBasePath + entry;
 
-  auto handler = [this, fullPath](const ActivityResult& res) {
-    if (!res.isCancelled) {
-      LOG_DBG("FileBrowser", "Attempting to delete: %s", fullPath.c_str());
-      clearFileMetadata(fullPath);
-      if (Storage.remove(fullPath.c_str())) {
-        LOG_DBG("FileBrowser", "Deleted successfully");
-        loadFiles();
-        if (files.empty()) {
-          selectorIndex = 0;
-        } else if (selectorIndex >= files.size()) {
-          // Move selection to the new "last" item
-          selectorIndex = files.size() - 1;
+  LOG_DBG("FileBrowser", "Attempting to delete: %s", fullPath.c_str());
+  clearFileMetadata(fullPath);
+  if (!Storage.remove(fullPath.c_str())) {
+    LOG_ERR("FileBrowser", "Failed to delete file: %s", fullPath.c_str());
+    return;
+  }
+
+  RECENT_BOOKS.removeBook(fullPath);
+  if (APP_STATE.openEpubPath == fullPath) {
+    APP_STATE.openEpubPath.clear();
+    APP_STATE.saveToFile();
+  }
+  loadFiles();
+  if (files.empty()) {
+    selectorIndex = 0;
+  } else if (selectorIndex >= files.size()) {
+    selectorIndex = files.size() - 1;
+  }
+  requestUpdate(true);
+}
+
+void FileBrowserActivity::confirmDeleteSelectedFile() {
+  if (files.empty() || selectorIndex >= files.size()) return;
+
+  const std::string& entry = files[selectorIndex];
+  if (entry.back() == '/') return;
+
+  const std::string heading = tr(STR_DELETE) + std::string("? ");
+  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, entry),
+                         [this](const ActivityResult& res) {
+                           if (!res.isCancelled) {
+                             deleteSelectedFile();
+                           } else {
+                             LOG_DBG("FileBrowser", "Delete cancelled by user");
+                           }
+                         });
+}
+
+void FileBrowserActivity::openFileActions() {
+  if (mode != Mode::Books || files.empty() || selectorIndex >= files.size()) return;
+  const std::string& entry = files[selectorIndex];
+  if (entry.back() == '/') return;
+  fileActions_.open(entry, {"Open", "Rename", "Delete"}, 0);
+  requestUpdate();
+}
+
+void FileBrowserActivity::applyFileAction(const int index) {
+  fileActions_.close();
+  if (index == 0) {
+    openSelectedEntry();
+  } else if (index == 1) {
+    beginRenameSelectedFile();
+  } else if (index == 2) {
+    deleteSelectedFile();
+  } else {
+    requestUpdate();
+  }
+}
+
+void FileBrowserActivity::beginRenameSelectedFile() {
+  if (files.empty() || selectorIndex >= files.size()) return;
+  const std::string entry = files[selectorIndex];
+  if (entry.back() == '/') return;
+
+  std::string cleanBasePath = basepath;
+  if (cleanBasePath.back() != '/') cleanBasePath += "/";
+  const std::string fullPath = cleanBasePath + entry;
+
+  startActivityForResult(
+      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, "Rename", entry, 180),
+      [this, fullPath, entry](const ActivityResult& result) {
+        if (result.isCancelled) {
+          requestUpdate();
+          return;
         }
+        applyRename(fullPath, entry, std::get<KeyboardResult>(result.data).text);
+      });
+}
 
-        requestUpdate(true);
-      } else {
-        LOG_ERR("FileBrowser", "Failed to delete file: %s", fullPath.c_str());
-      }
-    } else {
-      LOG_DBG("FileBrowser", "Delete cancelled by user");
-    }
-  };
+void FileBrowserActivity::applyRename(const std::string& fullPath, const std::string& oldName,
+                                      const std::string& typedName) {
+  std::string newName = sanitizeFileName(typedName);
+  if (newName.empty()) {
+    requestUpdate();
+    return;
+  }
 
-  std::string heading = tr(STR_DELETE) + std::string("? ");
+  const auto oldDot = oldName.rfind('.');
+  if (newName.find('.') == std::string::npos && oldDot != std::string::npos) {
+    newName += oldName.substr(oldDot);
+  }
+  if (newName == oldName) {
+    requestUpdate();
+    return;
+  }
 
-  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, entry), handler);
+  std::string parent = fullPath;
+  const auto slash = parent.find_last_of('/');
+  parent = slash == std::string::npos ? std::string("/") : parent.substr(0, slash + 1);
+  const std::string newPath = parent + newName;
+  if (Storage.exists(newPath.c_str()) && !equalIgnoreCase(newName, oldName)) {
+    LOG_ERR("FileBrowser", "Rename target already exists: %s", newPath.c_str());
+    requestUpdate();
+    return;
+  }
+
+  if (!Storage.rename(fullPath.c_str(), newPath.c_str())) {
+    LOG_ERR("FileBrowser", "Failed to rename %s -> %s", fullPath.c_str(), newPath.c_str());
+    requestUpdate();
+    return;
+  }
+
+  const std::string oldCache = cacheDirFor(fullPath);
+  const std::string newCache = cacheDirFor(newPath);
+  if (!oldCache.empty() && oldCache != newCache && Storage.exists(oldCache.c_str())) {
+    Storage.rename(oldCache.c_str(), newCache.c_str());
+  }
+  RECENT_BOOKS.updatePath(fullPath, newPath, oldCache, newCache);
+  if (APP_STATE.openEpubPath == fullPath) {
+    APP_STATE.openEpubPath = newPath;
+    APP_STATE.saveToFile();
+  }
+
+  loadFiles();
+  selectorIndex = findEntry(newName);
+  requestUpdate();
 }
 
 void FileBrowserActivity::loop() {
+  if (fileActions_.isOpen()) {
+    buttonNavigator.onNext([this] {
+      fileActions_.move(1);
+      requestUpdate();
+    });
+    buttonNavigator.onPrevious([this] {
+      fileActions_.move(-1);
+      requestUpdate();
+    });
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      applyFileAction(fileActions_.confirm());
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      fileActions_.close();
+      requestUpdate();
+    }
+    return;
+  }
+
   // Long press BACK (1s+) goes to root folder (Books mode only).
   // In firmware-pick mode we keep navigation simple: short Back = up dir / cancel.
   if (mode == Mode::Books && mappedInput.isPressed(MappedInputManager::Button::Back) &&
@@ -203,10 +390,7 @@ void FileBrowserActivity::loop() {
     return;
   }
 
-  const int pathReserved =
-      BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent) +
-      UITheme::getInstance().getMetrics().verticalSpacing;
-  const int pageItems = UITheme::getNumberOfItemsPerPage(renderer, true, false, true, false, pathReserved);
+  const int pageItems = pageItemCount();
 
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
     confirmPressedAt = millis();
@@ -285,14 +469,39 @@ void FileBrowserActivity::loop() {
   });
 }
 
-bool FileBrowserActivity::onTouchTap(int16_t, int16_t y) {
+bool FileBrowserActivity::onTouchTap(int16_t x, int16_t y) {
+  if (fileActions_.isOpen()) {
+    const int hit = fileActions_.tap(renderer, x, y, 0);
+    if (hit == -2) {
+      fileActions_.close();
+      requestUpdate();
+    } else if (hit == -3) {
+      fileActions_.page(-1);
+      requestUpdate();
+    } else if (hit == -4) {
+      fileActions_.page(1);
+      requestUpdate();
+    } else if (hit >= 0) {
+      applyFileAction(hit);
+    }
+    return true;
+  }
+
+  if (showsTransferButton()) {
+    const Rect transfer = transferButtonRect();
+    if (x >= transfer.x && x < transfer.x + transfer.width && y >= transfer.y && y < transfer.y + transfer.height) {
+      activityManager.goToFileTransfer();
+      return true;
+    }
+  }
+
   if (files.empty()) return false;
 
   const auto pageHeight = renderer.getScreenHeight();
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
   const int pathReserved = pathLineHeight + metrics.verticalSpacing;
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int contentTop = listContentTop();
   const int contentHeight =
       pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing - pathReserved;
   const int rowHeight = metrics.listRowHeight;
@@ -314,21 +523,24 @@ bool FileBrowserActivity::onTouchTap(int16_t, int16_t y) {
 
   selectorIndex = touchedIndex;
   confirmPressStarted = false;
-  openSelectedEntry();
+  if (mode == Mode::Books && files[touchedIndex].back() != '/') {
+    openFileActions();
+  } else {
+    openSelectedEntry();
+  }
   return true;
 }
 
 bool FileBrowserActivity::onTouchSwipe(int16_t, int16_t startY, int16_t, int16_t endY) {
+  if (fileActions_.isOpen()) return true;
+
   constexpr int kVerticalSwipeMinimum = 70;
   const int verticalDistance = static_cast<int>(endY) - startY;
   if (std::abs(verticalDistance) < kVerticalSwipeMinimum || files.empty()) {
     return false;
   }
 
-  const int pathReserved =
-      BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent) +
-      UITheme::getInstance().getMetrics().verticalSpacing;
-  const int pageItems = UITheme::getNumberOfItemsPerPage(renderer, true, false, true, false, pathReserved);
+  const int pageItems = pageItemCount();
   const int listSize = static_cast<int>(files.size());
   selectorIndex = verticalDistance < 0
                       ? ButtonNavigator::nextPageIndex(static_cast<int>(selectorIndex), listSize, pageItems)
@@ -358,6 +570,14 @@ std::string getFileExtension(std::string filename) {
 }
 
 void FileBrowserActivity::render(RenderLock&&) {
+  if (fileActions_.isOpen()) {
+    fileActions_.draw(renderer, 0);
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    renderer.displayBuffer();
+    return;
+  }
+
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -372,10 +592,13 @@ void FileBrowserActivity::render(RenderLock&&) {
       (mode == Mode::PickFirmware || basepath == "/") ? TextRole::System : TextRole::UserContent;
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str(), nullptr,
                  folderTitleRole);
+  if (showsTransferButton()) {
+    drawBigButton(renderer, transferButtonRect(), tr(STR_FILE_TRANSFER), "", false);
+  }
 
   const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
   const int pathReserved = pathLineHeight + metrics.verticalSpacing;
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int contentTop = listContentTop();
   const int contentHeight =
       pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing - pathReserved;
   const int pageItems = std::max(1, contentHeight / std::max(1, metrics.listRowHeight));

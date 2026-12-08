@@ -211,8 +211,9 @@ class CrossPointSettings {
   uint8_t frontButtonConfirm = FRONT_HW_CONFIRM;
   uint8_t frontButtonLeft = FRONT_HW_LEFT;
   uint8_t frontButtonRight = FRONT_HW_RIGHT;
-  // Reader font settings
+  // Reader font settings. System chrome uses systemFontFamily independently.
   uint8_t fontFamily = NOTOSERIF;
+  uint8_t systemFontFamily = NOTOSANS;
   uint8_t fontSize = MEDIUM;
   uint8_t lineSpacing = NORMAL;
   uint8_t paragraphAlignment = JUSTIFIED;
@@ -246,8 +247,9 @@ class CrossPointSettings {
   uint8_t embeddedStyle = 1;
   // Focus Reading - emphasizes the first part of words with bold.
   uint8_t focusReadingEnabled = 0;
-  // SD card font family name (empty = use built-in fontFamily).
+  // SD card font family names (empty = use the matching built-in family).
   char sdFontFamilyName[32] = "";
+  char sdSystemFontFamilyName[32] = "";
   // Show hidden files/directories (starting with '.') in the file browser (0 = hidden, 1 = show)
   uint8_t showHiddenFiles = 0;
   // Remove a book from the recent list once reading reaches the end.
@@ -293,6 +295,8 @@ class CrossPointSettings {
   }
   int getReaderFontId() const;
   int getUserContentFontId() const;
+  // Remap a built-in UI face to the system font. Book text (getReaderFontId) is left alone.
+  int mapUiFont(int fontId) const;
 
   // If count_only is true, returns the number of settings items that would be written.
   uint8_t writeSettings(FsFile& file, bool count_only = false) const;

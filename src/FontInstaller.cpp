@@ -139,11 +139,19 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   }
   (void)removedAny;
 
-  // If this was the active font, clear the setting
+  // If this was the reader or system font, clear that choice.
+  bool cleared = false;
   if (strcmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
     SETTINGS.sdFontFamilyName[0] = '\0';
+    cleared = true;
+  }
+  if (strcmp(SETTINGS.sdSystemFontFamilyName, familyName) == 0) {
+    SETTINGS.sdSystemFontFamilyName[0] = '\0';
+    cleared = true;
+  }
+  if (cleared) {
     SETTINGS.saveToFile();
-    LOG_DBG("FONT", "Cleared active SD font (deleted family: %s)", familyName);
+    LOG_DBG("FONT", "Cleared SD font selection (deleted family: %s)", familyName);
   }
 
   return Error::OK;
