@@ -15,17 +15,6 @@ constexpr uint64_t TOUCH_WAKE_MASK = 1ULL << BoardPins::TouchInterrupt;
 
 uint8_t buttonBit(uint8_t button) { return static_cast<uint8_t>(1U << button); }
 
-void rotatePhysicalTouchToLogical(uint16_t* x, uint16_t* y) {
-#if defined(BOARD_LILYGO_EPD47_S3)
-  const uint16_t physicalX = *x;
-  const uint16_t physicalY = *y;
-  *x = physicalY < BoardPins::LogicalWidth ? BoardPins::LogicalWidth - 1 - physicalY : 0;
-  *y = physicalX < BoardPins::LogicalHeight ? physicalX : BoardPins::LogicalHeight - 1;
-#else
-  (void)x;
-  (void)y;
-#endif
-}
 }  // namespace
 
 void HalGPIO::begin() {
@@ -74,9 +63,8 @@ void HalGPIO::readTouchState() {
     return;
   }
 
-  uint16_t x = point.x;
-  uint16_t y = point.y;
-  rotatePhysicalTouchToLogical(&x, &y);
+  const uint16_t x = point.x;
+  const uint16_t y = point.y;
   lastTouchSeenTime = millis();
 
   if (!touchActive) {
@@ -86,7 +74,7 @@ void HalGPIO::readTouchState() {
     currentTouchPoint = {x, y};
     touchStartTime = millis();
     touchMoved = false;
-    LOG_DBG("HW", "Touch raw=(%u,%u) logical=(%u,%u)", point.x, point.y, x, y);
+    LOG_DBG("HW", "Touch (%u,%u)", x, y);
   } else {
     currentTouchPoint = {x, y};
     const int dx = static_cast<int>(x) - static_cast<int>(touchStartX);

@@ -230,6 +230,5 @@ Your uploaded files will be immediately available in the file browser!
 
 ## Related Documentation
 
-- [User Guide](../USER_GUIDE.md) - General device operation
 - [Troubleshooting](./troubleshooting.md) - Troubleshooting
 - [README](../README.md) - Project overview and features

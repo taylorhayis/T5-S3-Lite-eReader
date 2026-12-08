@@ -23,7 +23,6 @@ class BoardBuild:
 
 BOARD_BUILDS = {
     "t5s3": BoardBuild("t5s3", "gh_release", "t5s3-pro"),
-    "epd47": BoardBuild("epd47", "lilygo-epd47-s3-release", "lilygo-epd47-s3"),
 }
 
 FIRMWARE_PREFIX = "corsspoint_lilygo"
@@ -39,14 +38,14 @@ def positive_int(value: str) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build release firmware for all supported boards."
+        description="Build release firmware for the Pro Lite."
     )
     parser.add_argument(
         "boards",
         nargs="*",
         choices=BOARD_BUILDS,
         metavar="BOARD",
-        help="boards to build (default: t5s3 epd47)",
+        help="boards to build (default: t5s3)",
     )
     parser.add_argument(
         "-j",
