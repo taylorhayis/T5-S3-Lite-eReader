@@ -55,6 +55,8 @@ class RecentBooksStore {
 
  private:
   bool loadFromBinaryFile();
+  // Notes live in /Notes and are not books.
+  bool dropNotes();
 };
 
 // Helper macro to access recent books store

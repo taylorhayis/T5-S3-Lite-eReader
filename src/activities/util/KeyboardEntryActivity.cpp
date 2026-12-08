@@ -10,13 +10,125 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 
-const char* const KeyboardEntryActivity::shiftString[2] = {"shift", "SHIFT"};
+namespace {
+
+constexpr int kKeyGap = 5;
+constexpr int kKeyInset = 6;
+
+constexpr PhoneKey kLetterRow0[] = {
+    {"1#", KeyAction::Symbols, 5, false}, {"q", KeyAction::Char, 4, false}, {"w", KeyAction::Char, 4, false},
+    {"e", KeyAction::Char, 4, false},     {"r", KeyAction::Char, 4, false}, {"t", KeyAction::Char, 4, false},
+    {"y", KeyAction::Char, 4, false},     {"u", KeyAction::Char, 4, false}, {"i", KeyAction::Char, 4, false},
+    {"o", KeyAction::Char, 4, false},     {"p", KeyAction::Char, 4, false}, {"", KeyAction::Backspace, 7, true},
+};
+
+constexpr PhoneKey kLetterRow1[] = {
+    {"ABC", KeyAction::Shift, 6, true}, {"a", KeyAction::Char, 3, false}, {"s", KeyAction::Char, 3, false},
+    {"d", KeyAction::Char, 3, false},   {"f", KeyAction::Char, 3, false}, {"g", KeyAction::Char, 3, false},
+    {"h", KeyAction::Char, 3, false},   {"j", KeyAction::Char, 3, false}, {"k", KeyAction::Char, 3, false},
+    {"l", KeyAction::Char, 3, false},   {"", KeyAction::Enter, 7, true},
+};
+
+constexpr PhoneKey kLetterRow2[] = {
+    {"_", KeyAction::Char, 1, true},  {"-", KeyAction::Char, 1, true},  {"z", KeyAction::Char, 1, false},
+    {"x", KeyAction::Char, 1, false}, {"c", KeyAction::Char, 1, false}, {"v", KeyAction::Char, 1, false},
+    {"b", KeyAction::Char, 1, false}, {"n", KeyAction::Char, 1, false}, {"m", KeyAction::Char, 1, false},
+    {".", KeyAction::Char, 1, true},  {",", KeyAction::Char, 1, true},  {":", KeyAction::Char, 1, true},
+};
+
+constexpr PhoneKey kSymbolRow0[] = {
+    {"1", KeyAction::Char, 1, false}, {"2", KeyAction::Char, 1, false}, {"3", KeyAction::Char, 1, false},
+    {"4", KeyAction::Char, 1, false}, {"5", KeyAction::Char, 1, false}, {"6", KeyAction::Char, 1, false},
+    {"7", KeyAction::Char, 1, false}, {"8", KeyAction::Char, 1, false}, {"9", KeyAction::Char, 1, false},
+    {"0", KeyAction::Char, 1, false}, {"", KeyAction::Backspace, 2, true},
+};
+
+constexpr PhoneKey kSymbolRow1[] = {
+    {"abc", KeyAction::Letters, 2, true}, {"+", KeyAction::Char, 1, false}, {"&", KeyAction::Char, 1, false},
+    {"/", KeyAction::Char, 1, false},     {"*", KeyAction::Char, 1, false}, {"=", KeyAction::Char, 1, false},
+    {"%", KeyAction::Char, 1, false},     {"!", KeyAction::Char, 1, false}, {"?", KeyAction::Char, 1, false},
+    {"#", KeyAction::Char, 1, false},     {"<", KeyAction::Char, 1, false}, {">", KeyAction::Char, 1, false},
+};
+
+constexpr PhoneKey kSymbolRow2[] = {
+    {"\\", KeyAction::Char, 1, false}, {"@", KeyAction::Char, 1, false}, {"$", KeyAction::Char, 1, false},
+    {"(", KeyAction::Char, 1, false},  {")", KeyAction::Char, 1, false}, {"{", KeyAction::Char, 1, false},
+    {"}", KeyAction::Char, 1, false},  {"[", KeyAction::Char, 1, false}, {"]", KeyAction::Char, 1, false},
+    {";", KeyAction::Char, 1, false},  {"\"", KeyAction::Char, 1, false}, {"'", KeyAction::Char, 1, false},
+};
+
+constexpr PhoneKey kBottomRow[] = {
+    {"", KeyAction::Cancel, 2, true}, {"", KeyAction::Left, 2, true}, {"", KeyAction::Space, 6, false},
+    {"", KeyAction::Right, 2, true},  {"", KeyAction::Ok, 2, true},
+};
+
+const PhoneKey* letterRow(const int row, int& count) {
+  switch (row) {
+    case 0:
+      count = 12;
+      return kLetterRow0;
+    case 1:
+      count = 11;
+      return kLetterRow1;
+    case 2:
+      count = 12;
+      return kLetterRow2;
+    default:
+      count = 5;
+      return kBottomRow;
+  }
+}
+
+const PhoneKey* symbolRow(const int row, int& count) {
+  switch (row) {
+    case 0:
+      count = 11;
+      return kSymbolRow0;
+    case 1:
+      count = 13;
+      return kSymbolRow1;
+    case 2:
+      count = 12;
+      return kSymbolRow2;
+    default:
+      count = 5;
+      return kBottomRow;
+  }
+}
+
+KeyboardKeyType themeTypeFor(const PhoneKey& key) {
+  switch (key.action) {
+    case KeyAction::Shift:
+    case KeyAction::Letters:
+      return KeyboardKeyType::Shift;
+    case KeyAction::Backspace:
+      return KeyboardKeyType::Del;
+    case KeyAction::Enter:
+      return KeyboardKeyType::Enter;
+    case KeyAction::Left:
+      return KeyboardKeyType::Left;
+    case KeyAction::Right:
+      return KeyboardKeyType::Right;
+    case KeyAction::Ok:
+      return KeyboardKeyType::Ok;
+    case KeyAction::Cancel:
+      return KeyboardKeyType::Keyboard;
+    case KeyAction::Space:
+    case KeyAction::Snippets:
+      return KeyboardKeyType::Space;
+    case KeyAction::Symbols:
+      return KeyboardKeyType::Mode;
+    default:
+      return key.dark ? KeyboardKeyType::Filled : KeyboardKeyType::Normal;
+  }
+}
+
+}  // namespace
 
 void KeyboardEntryActivity::onEnter() {
   Activity::onEnter();
   cursorPos = text.length();
-  symMode = false;
-  urlMode = false;
+  page = Page::Letters;
   cursorMode = false;
   togglePos = false;
   passwordVisible = false;
@@ -35,43 +147,95 @@ void KeyboardEntryActivity::onEnter() {
 
 void KeyboardEntryActivity::onExit() { Activity::onExit(); }
 
-int KeyboardEntryActivity::getContentRowCount() const {
-  if (urlMode) return 3;
-  return ABC_ROWS;
+int KeyboardEntryActivity::keyHeightFor(const int pageHeight) const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int chrome = textFieldTop() + metrics.buttonHintsHeight + 28;
+  const int maxBlock = std::max(160, pageHeight - chrome);
+  int height = (std::min(pageHeight * 42 / 100, maxBlock) - 3 * kKeyGap) / kRows;
+  if (height < 40) height = 40;
+  if (height > 84) height = 84;
+  const int fitted = (maxBlock - 3 * kKeyGap) / kRows;
+  if (fitted >= 36 && height > fitted) height = fitted;
+  return height;
 }
 
-int KeyboardEntryActivity::getContentColCount() const {
-  if (urlMode) return 3;
-  return COLS;
+int KeyboardEntryActivity::colCount(const int row) const {
+  if (row < 0 || row >= kRows) return 0;
+  if (page == Page::Snippets) return row == 3 ? 5 : 3;
+  int count = 0;
+  if (page == Page::Symbols) {
+    symbolRow(row, count);
+  } else {
+    letterRow(row, count);
+  }
+  return count;
 }
 
-int KeyboardEntryActivity::getTotalRowCount() const { return getContentRowCount() + 1; }
+PhoneKey KeyboardEntryActivity::keyAt(const int row, const int col) const {
+  if (page == Page::Snippets && row < 3) {
+    const int index = row * 3 + col;
+    if (index >= 0 && index < URL_SNIPPET_COUNT) {
+      return PhoneKey{urlSnippets[index], KeyAction::Snippet, 1, false};
+    }
+    return PhoneKey{"", KeyAction::Char, 1, false};
+  }
 
-bool KeyboardEntryActivity::isBottomRow(const int row) const { return row == getContentRowCount(); }
+  int count = 0;
+  const PhoneKey* keys = page == Page::Symbols ? symbolRow(row, count) : letterRow(row, count);
+  if (col < 0 || col >= count) return PhoneKey{"", KeyAction::Char, 1, false};
+  PhoneKey key = keys[col];
+  if (row == 3 && col == 0 && page != Page::Letters) {
+    key = PhoneKey{"ABC", KeyAction::Letters, 2, true};
+  }
+  if (row == 3 && col == 2 && inputType == InputType::Url && page == Page::Letters) {
+    key = PhoneKey{"URL", KeyAction::Snippets, 6, false};
+  }
+  if (key.action == KeyAction::Shift) {
+    key.label = shiftState ? "abc" : "ABC";
+  }
+  return key;
+}
 
-char KeyboardEntryActivity::getSelectedChar() const {
-  const KeyDef(*layout)[COLS] = symMode ? symLayout : (inputType == InputType::Url ? urlLayout : abcLayout);
+Rect KeyboardEntryActivity::keyRect(const int pageWidth, const int pageHeight, const int row, const int col) const {
+  const int count = colCount(row);
+  int weightSum = 0;
+  for (int i = 0; i < count; i++) weightSum += keyAt(row, i).weight;
+  if (weightSum <= 0) weightSum = 1;
 
-  if (selectedRow < 0 || selectedRow >= getContentRowCount()) return '\0';
-  if (selectedCol < 0 || selectedCol >= COLS) return '\0';
+  const int height = keyHeightFor(pageHeight);
+  const int y = keyboardKeyOriginY(pageHeight) + row * (height + kKeyGap);
+  const int inner = std::max(1, pageWidth - 2 * kKeyInset);
+  const int usable = std::max(1, inner - (count - 1) * kKeyGap);
+  int x = kKeyInset;
+  for (int i = 0; i < col; i++) {
+    x += usable * keyAt(row, i).weight / weightSum + kKeyGap;
+  }
+  int width = usable * std::max(1, static_cast<int>(keyAt(row, col).weight)) / weightSum;
+  if (col == count - 1) width = kKeyInset + inner - x;
+  if (width < 1) width = 1;
+  return Rect{x, y, width, height};
+}
 
-  const KeyDef& key = layout[selectedRow][selectedCol];
-  return (shiftState > 0 && key.secondary != '\0') ? key.secondary : key.primary;
+void KeyboardEntryActivity::clampSelection() {
+  if (selectedRow < 0) selectedRow = 0;
+  if (selectedRow >= kRows) selectedRow = kRows - 1;
+  const int count = colCount(selectedRow);
+  if (count <= 0) {
+    selectedCol = 0;
+    return;
+  }
+  if (selectedCol < 0) selectedCol = 0;
+  if (selectedCol >= count) selectedCol = count - 1;
 }
 
 char KeyboardEntryActivity::getAlternativeChar() const {
-  if (symMode || urlMode) return '\0';
-  if (inputType == InputType::Url && selectedRow > 0) return '\0';
-
-  const KeyDef(*layout)[COLS] = abcLayout;
-
-  if (selectedRow < 0 || selectedRow >= getContentRowCount()) return '\0';
-  if (selectedCol < 0 || selectedCol >= COLS) return '\0';
-
-  const KeyDef& key = layout[selectedRow][selectedCol];
-  const char current = getSelectedChar();
-  if (current == key.primary && key.secondary != '\0') return key.secondary;
-  if (current == key.secondary) return key.primary;
+  const PhoneKey key = keyAt(selectedRow, selectedCol);
+  if (key.action != KeyAction::Char || key.label == nullptr || key.label[1] != '\0') return '\0';
+  const char letter = key.label[0];
+  if (letter >= 'a' && letter <= 'z') {
+    return shiftState ? letter : static_cast<char>(letter - 'a' + 'A');
+  }
+  if (letter >= 'A' && letter <= 'Z') return static_cast<char>(letter - 'A' + 'a');
   return '\0';
 }
 
@@ -95,103 +259,105 @@ void KeyboardEntryActivity::insertString(const std::string& str) {
 }
 
 bool KeyboardEntryActivity::handleKeyPress() {
-  if (isBottomRow(selectedRow)) {
-    switch (static_cast<SpecialKeyType>(selectedCol)) {
-      case SpecialKeyType::Shift:
-        delPressCount = 0;
-        hintVisible = false;
-        if (urlMode || inputType == InputType::Url) return true;
-        if (symMode) return true;
-        shiftState = (shiftState + 1) % 2;
-        return true;
-      case SpecialKeyType::Mode: {
-        delPressCount = 0;
-        hintVisible = false;
-        if (inputType == InputType::Multiline) {
-          return insertChar('\n');
-        }
-        if (urlMode) {
-          urlMode = false;
-          symMode = false;
-          selectedRow = getTotalRowCount() - 1;
-          selectedCol = static_cast<int>(SpecialKeyType::Mode);
-          requestUpdate();
-          return true;
-        }
-        symMode = !symMode;
-        int maxRow = getTotalRowCount() - 1;
-        if (selectedRow > maxRow) selectedRow = maxRow;
-        if (isBottomRow(selectedRow)) {
-          if (selectedCol >= BOTTOM_KEY_COUNT) selectedCol = BOTTOM_KEY_COUNT - 1;
-        } else {
-          if (selectedCol >= getContentColCount()) selectedCol = getContentColCount() - 1;
-        }
-        return true;
+  const PhoneKey key = keyAt(selectedRow, selectedCol);
+  switch (key.action) {
+    case KeyAction::Char: {
+      delPressCount = 0;
+      hintVisible = false;
+      if (key.label == nullptr || key.label[0] == '\0') return true;
+      if (key.label[1] == '\0') {
+        char letter = key.label[0];
+        if (shiftState && letter >= 'a' && letter <= 'z') letter = static_cast<char>(letter - 'a' + 'A');
+        return insertChar(letter);
       }
-      case SpecialKeyType::Space:
-        delPressCount = 0;
-        hintVisible = false;
-        if (inputType == InputType::Url) {
-          urlMode = !urlMode;
-          if (urlMode) {
-            symMode = false;
-          }
-          selectedRow = getTotalRowCount() - 1;
-          selectedCol = static_cast<int>(SpecialKeyType::Space);
-          requestUpdate();
-        } else {
-          return insertChar(' ');
-        }
-        return true;
-      case SpecialKeyType::Del:
-        delPressCount++;
-        if (delPressCount >= 2) {
-          hintVisible = true;
-          hintShowTime = millis();
-        }
-        if (cursorPos > 0 && !text.empty()) {
-          text.erase(cursorPos - 1, 1);
-          cursorPos--;
-        }
-        return true;
-      case SpecialKeyType::Ok:
-        delPressCount = 0;
-        hintVisible = false;
-        onComplete(text);
-        return false;
-      default:
-        return true;
+      insertString(key.label);
+      return true;
     }
+    case KeyAction::Snippet:
+      delPressCount = 0;
+      hintVisible = false;
+      if (key.label != nullptr) insertString(key.label);
+      return true;
+    case KeyAction::Symbols:
+      delPressCount = 0;
+      hintVisible = false;
+      page = page == Page::Symbols ? Page::Letters : Page::Symbols;
+      if (page != Page::Letters) shiftState = 0;
+      clampSelection();
+      return true;
+    case KeyAction::Letters:
+      delPressCount = 0;
+      hintVisible = false;
+      page = Page::Letters;
+      clampSelection();
+      return true;
+    case KeyAction::Snippets:
+      delPressCount = 0;
+      hintVisible = false;
+      page = Page::Snippets;
+      shiftState = 0;
+      clampSelection();
+      return true;
+    case KeyAction::Shift:
+      delPressCount = 0;
+      hintVisible = false;
+      if (page == Page::Letters) shiftState = shiftState ? 0 : 1;
+      return true;
+    case KeyAction::Backspace:
+      delPressCount++;
+      if (delPressCount >= 2) {
+        hintVisible = true;
+        hintShowTime = millis();
+      }
+      if (cursorPos > 0 && !text.empty()) {
+        text.erase(cursorPos - 1, 1);
+        cursorPos--;
+      }
+      return true;
+    case KeyAction::Enter:
+      delPressCount = 0;
+      hintVisible = false;
+      if (inputType == InputType::Multiline) return insertChar('\n');
+      onComplete(text);
+      return false;
+    case KeyAction::Left:
+      delPressCount = 0;
+      hintVisible = false;
+      if (cursorPos > 0) cursorPos--;
+      return true;
+    case KeyAction::Right:
+      delPressCount = 0;
+      hintVisible = false;
+      if (cursorPos < text.length()) cursorPos++;
+      return true;
+    case KeyAction::Space:
+      delPressCount = 0;
+      hintVisible = false;
+      return insertChar(' ');
+    case KeyAction::Ok:
+      delPressCount = 0;
+      hintVisible = false;
+      onComplete(text);
+      return false;
+    case KeyAction::Cancel:
+      onCancel();
+      return false;
   }
-
-  if (urlMode) {
-    delPressCount = 0;
-    hintVisible = false;
-    const int idx = selectedCol + selectedRow * 3;
-    if (idx < URL_SNIPPET_COUNT) {
-      insertString(urlSnippets[idx]);
-    }
-    return true;
-  }
-
-  delPressCount = 0;
-  hintVisible = false;
-
-  return insertChar(getSelectedChar());
-}
-
-void KeyboardEntryActivity::mapColContentBottom(int& col, bool goingUp) const {
-  if (urlMode) {
-    col = goingUp ? col - 1 : col + 1;
-    if (col < 0) col = 0;
-    if (col >= 3) col = 2;
-  } else {
-    col = goingUp ? col * 2 : col / 2;
-  }
+  return true;
 }
 
 void KeyboardEntryActivity::loop() {
-  const int totalRows = getTotalRowCount();
+  const int totalRows = kRows;
+
+  auto moveRow = [this](const int delta) {
+    const int fromCols = std::max(1, colCount(selectedRow));
+    const int fromCol = selectedCol;
+    selectedRow = delta < 0 ? ButtonNavigator::previousIndex(selectedRow, totalRows)
+                            : ButtonNavigator::nextIndex(selectedRow, totalRows);
+    const int toCols = std::max(1, colCount(selectedRow));
+    selectedCol = fromCol * toCols / fromCols;
+    clampSelection();
+  };
 
   if (!cursorMode && mappedInput.wasPressed(MappedInputManager::Button::Up)) {
     upHeld = true;
@@ -209,16 +375,7 @@ void KeyboardEntryActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
     if (upHeld && !upLongHandled && !cursorMode) {
-      bool wasBottom = isBottomRow(selectedRow);
-      const int contentCols = getContentColCount();
-      selectedRow = ButtonNavigator::previousIndex(selectedRow, totalRows);
-      if (wasBottom && !isBottomRow(selectedRow)) {
-        mapColContentBottom(selectedCol, true);
-      } else if (!wasBottom && isBottomRow(selectedRow)) {
-        mapColContentBottom(selectedCol, false);
-      }
-      int maxCol = isBottomRow(selectedRow) ? BOTTOM_KEY_COUNT - 1 : contentCols - 1;
-      if (selectedCol > maxCol) selectedCol = maxCol;
+      moveRow(-1);
       requestUpdate();
     }
     upHeld = false;
@@ -241,16 +398,7 @@ void KeyboardEntryActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     if (downHeld && !downLongHandled && !cursorMode) {
-      bool wasBottom = isBottomRow(selectedRow);
-      const int contentCols = getContentColCount();
-      selectedRow = ButtonNavigator::nextIndex(selectedRow, totalRows);
-      if (wasBottom && !isBottomRow(selectedRow)) {
-        mapColContentBottom(selectedCol, true);
-      } else if (!wasBottom && isBottomRow(selectedRow)) {
-        mapColContentBottom(selectedCol, false);
-      }
-      int maxCol = isBottomRow(selectedRow) ? BOTTOM_KEY_COUNT - 1 : contentCols - 1;
-      if (selectedCol > maxCol) selectedCol = maxCol;
+      moveRow(1);
       requestUpdate();
     }
     downHeld = false;
@@ -259,8 +407,7 @@ void KeyboardEntryActivity::loop() {
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
     if (cursorMode) return;
-    int maxCol = isBottomRow(selectedRow) ? BOTTOM_KEY_COUNT - 1 : getContentColCount() - 1;
-    selectedCol = ButtonNavigator::previousIndex(selectedCol, maxCol + 1);
+    selectedCol = ButtonNavigator::previousIndex(selectedCol, std::max(1, colCount(selectedRow)));
     requestUpdate();
   });
 
@@ -287,8 +434,7 @@ void KeyboardEntryActivity::loop() {
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
     if (cursorMode) return;
-    int maxCol = isBottomRow(selectedRow) ? BOTTOM_KEY_COUNT - 1 : getContentColCount() - 1;
-    selectedCol = ButtonNavigator::nextIndex(selectedCol, maxCol + 1);
+    selectedCol = ButtonNavigator::nextIndex(selectedCol, std::max(1, colCount(selectedRow)));
     requestUpdate();
   });
 
@@ -322,8 +468,8 @@ void KeyboardEntryActivity::loop() {
   }
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
-      mappedInput.getHeldTime() > DEL_LONG_PRESS_MS && isBottomRow(selectedRow) &&
-      selectedCol == static_cast<int>(SpecialKeyType::Del)) {
+      mappedInput.getHeldTime() > DEL_LONG_PRESS_MS &&
+      keyAt(selectedRow, selectedCol).action == KeyAction::Backspace) {
     text.clear();
     cursorPos = 0;
     confirmLongHandled = true;
@@ -354,7 +500,13 @@ void KeyboardEntryActivity::loop() {
   }
 
   if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    onCancel();
+    if (page != Page::Letters) {
+      page = Page::Letters;
+      clampSelection();
+      requestUpdate();
+    } else {
+      onCancel();
+    }
   }
 
   if (hintVisible && !cursorMode && millis() - hintShowTime > 4000) {
@@ -436,46 +588,12 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
     }
   }
 
-  const int keyHeight = metrics.keyboardKeyHeight;
-  const int bottomKeyHeight = metrics.keyboardBottomKeyHeight;
-  const int keySpacing = metrics.keyboardKeySpacing;
-  const int contentCols = getContentColCount();
-  const int keyboardWidth = pageWidth * metrics.keyboardWidthPercent / 100;
-  const int keyWidth = (keyboardWidth - (contentCols - 1) * keySpacing) / contentCols;
-  const int leftMargin = (pageWidth - (contentCols * keyWidth + (contentCols - 1) * keySpacing)) / 2;
-  const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
   const int keyboardStartY = keyboardKeyOriginY(pageHeight);
-  int closeX = 0;
-  int closeY = 0;
-  int closeSize = 0;
-  keyboardCloseButton(pageWidth, keyboardStartY, closeX, closeY, closeSize);
-  if (x >= closeX && x < closeX + closeSize && y >= closeY && y < closeY + closeSize) {
-    onCancel();
-    return true;
-  }
-
-  const int bkSpacing = metrics.keyboardBottomKeySpacing;
-  const int abcKeyWidth = (keyboardWidth - (COLS - 1) * keySpacing) / COLS;
-  const int contentTotalWidth = COLS * abcKeyWidth + (COLS - 1) * keySpacing;
-  const int bottomKeyWidth = (contentTotalWidth - (BOTTOM_KEY_COUNT - 1) * bkSpacing) / BOTTOM_KEY_COUNT;
-  const int bottomLeftMargin =
-      (pageWidth - (BOTTOM_KEY_COUNT * bottomKeyWidth + (BOTTOM_KEY_COUNT - 1) * bkSpacing)) / 2;
-
-  int urlLeftMargin = leftMargin;
-  if (urlMode) {
-    const int urlTotalWidth = 3 * keyWidth + 2 * keySpacing;
-    const int urlCenterX =
-        bottomLeftMargin + static_cast<int>(SpecialKeyType::Space) * (bottomKeyWidth + bkSpacing) + bottomKeyWidth / 2;
-    urlLeftMargin = urlCenterX - urlTotalWidth / 2;
-  }
-
-  const int contentRows = getContentRowCount();
-  for (int row = 0; row < contentRows; row++) {
-    const int rowY = keyboardStartY + row * (keyHeight + keySpacing);
-    const int rowLeftMargin = urlMode ? urlLeftMargin : leftMargin;
-    for (int col = 0; col < contentCols; col++) {
-      const int keyX = rowLeftMargin + col * (keyWidth + keySpacing);
-      if (x >= keyX && x < keyX + keyWidth && y >= rowY && y < rowY + keyHeight) {
+  for (int row = 0; row < kRows; row++) {
+    const int cols = colCount(row);
+    for (int col = 0; col < cols; col++) {
+      const Rect key = keyRect(pageWidth, pageHeight, row, col);
+      if (x >= key.x && x < key.x + key.width && y >= key.y && y < key.y + key.height) {
         selectedRow = row;
         selectedCol = col;
         cursorMode = false;
@@ -488,23 +606,8 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
     }
   }
 
-  const int bottomRowY = keyboardStartY + contentRows * (keyHeight + keySpacing) + bottomRowGap;
-  for (int i = 0; i < BOTTOM_KEY_COUNT; i++) {
-    const int keyX = bottomLeftMargin + i * (bottomKeyWidth + bkSpacing);
-    if (x >= keyX && x < keyX + bottomKeyWidth && y >= bottomRowY && y < bottomRowY + bottomKeyHeight) {
-      selectedRow = contentRows;
-      selectedCol = i;
-      cursorMode = false;
-      togglePos = false;
-      if (handleKeyPress()) {
-        requestUpdate();
-      }
-      return true;
-    }
-  }
-
   const int inputFieldBottom = inputType == InputType::Multiline
-                                  ? closeY
+                                  ? keyboardStartY
                                   : inputStartY + inputHeight + lineHeight + metrics.verticalSpacing;
   if (y >= inputStartY - 8 && y <= inputFieldBottom) {
     cursorMode = true;
@@ -777,17 +880,6 @@ void KeyboardEntryActivity::render(RenderLock&&) {
     }
   }
 
-  const int keyHeight = metrics.keyboardKeyHeight;
-  const int bottomKeyHeight = metrics.keyboardBottomKeyHeight;
-  const int keySpacing = metrics.keyboardKeySpacing;
-  const int contentCols = getContentColCount();
-  const int keyboardWidth = pageWidth * metrics.keyboardWidthPercent / 100;
-  const int keyWidth = (keyboardWidth - (contentCols - 1) * keySpacing) / contentCols;
-  const int leftMargin = (pageWidth - (contentCols * keyWidth + (contentCols - 1) * keySpacing)) / 2;
-  const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
-
-  const int keyboardStartY = pinnedKeyboardY;
-
   const int tipsLh = renderer.getLineHeight(SMALL_FONT_ID);
   const int underlineBottom = inputStartY + inputHeight + lineHeight + metrics.verticalSpacing + 4;
   auto drawTip = [&](const char* tip, int y) { renderer.drawCenteredText(SMALL_FONT_ID, y, tip, true); };
@@ -795,9 +887,9 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   int tipCount = 0;
   if (cursorMode) {
     tipCount = 1;
-  } else if (urlMode) {
+  } else if (page == Page::Snippets) {
     tipCount = 1 + (!text.empty() ? 1 : 0);
-  } else if (symMode) {
+  } else if (page == Page::Symbols) {
     tipCount = !text.empty() ? 1 : 0;
   } else {
     tipCount = 1 + (inputType == InputType::Url ? 1 : 0) + (!text.empty() ? 1 : 0);
@@ -809,25 +901,18 @@ void KeyboardEntryActivity::render(RenderLock&&) {
     y += tipsLh;
     if (cursorMode) {
       drawTip(tr(STR_KB_HINT_RETURN_KEYBOARD), y);
-    } else if (urlMode) {
+    } else if (page == Page::Snippets) {
       drawTip(tr(STR_KB_HINT_EXIT_URL_MODE), y);
       y += tipsLh;
       if (!text.empty()) {
         drawTip(tr(STR_KB_HINT_CLEAR_TEXT), y);
       }
-    } else if (symMode) {
+    } else if (page == Page::Symbols) {
       if (!text.empty()) {
         drawTip(tr(STR_KB_HINT_CLEAR_TEXT), y);
       }
     } else {
-      const char* altCharTip;
-      if (inputType == InputType::Url) {
-        altCharTip = tr(STR_KB_HINT_SECONDARY_CHAR);
-      } else if (shiftState > 0) {
-        altCharTip = tr(STR_KB_HINT_LOWER_SECONDARY);
-      } else {
-        altCharTip = tr(STR_KB_HINT_UPPER_SECONDARY);
-      }
+      const char* altCharTip = shiftState > 0 ? tr(STR_KB_HINT_LOWER_SECONDARY) : tr(STR_KB_HINT_UPPER_SECONDARY);
       drawTip(altCharTip, y);
       y += tipsLh;
       if (inputType == InputType::Url) {
@@ -840,85 +925,22 @@ void KeyboardEntryActivity::render(RenderLock&&) {
     }
   }
 
-  const int bkSpacing = metrics.keyboardBottomKeySpacing;
-  const int abcKeyWidth = (keyboardWidth - (COLS - 1) * keySpacing) / COLS;
-  const int contentTotalWidth = COLS * abcKeyWidth + (COLS - 1) * keySpacing;
-  const int bottomKeyWidth = (contentTotalWidth - (BOTTOM_KEY_COUNT - 1) * bkSpacing) / BOTTOM_KEY_COUNT;
-  const int bottomLeftMargin =
-      (pageWidth - (BOTTOM_KEY_COUNT * bottomKeyWidth + (BOTTOM_KEY_COUNT - 1) * bkSpacing)) / 2;
-
-  int urlLeftMargin = leftMargin;
-  if (urlMode) {
-    const int urlTotalWidth = 3 * keyWidth + 2 * keySpacing;
-    const int urlCenterX =
-        bottomLeftMargin + static_cast<int>(SpecialKeyType::Space) * (bottomKeyWidth + bkSpacing) + bottomKeyWidth / 2;
-    urlLeftMargin = urlCenterX - urlTotalWidth / 2;
-  }
-
-  const KeyDef(*layout)[COLS] = symMode ? symLayout : (inputType == InputType::Url ? urlLayout : abcLayout);
-  const int contentRows = getContentRowCount();
-
-  for (int row = 0; row < contentRows; row++) {
-    const int rowY = keyboardStartY + row * (keyHeight + keySpacing);
-    const int rowLeftMargin = urlMode ? urlLeftMargin : leftMargin;
-
-    for (int col = 0; col < contentCols; col++) {
-      const int keyX = rowLeftMargin + col * (keyWidth + keySpacing);
-
-      if (urlMode) {
-        const int snippetIdx = col + row * 3;
-        if (snippetIdx < URL_SNIPPET_COUNT) {
-          GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, urlSnippets[snippetIdx], false, nullptr);
-        }
-      } else {
-        const KeyDef& key = layout[row][col];
-
-        char primaryChar = key.primary;
-        char secondaryChar = key.secondary;
-
-        if (!symMode && shiftState > 0 && key.secondary != '\0') {
-          primaryChar = key.secondary;
-          secondaryChar = key.primary;
-        }
-
-        const char primaryBuf[2] = {primaryChar, '\0'};
-        const char secondaryBuf[2] = {secondaryChar, '\0'};
-        const bool showSecondary = !symMode && row == 0 && secondaryChar != '\0';
-        GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, primaryBuf, false,
-                            showSecondary ? secondaryBuf : nullptr);
+  for (int row = 0; row < kRows; row++) {
+    const int cols = colCount(row);
+    for (int col = 0; col < cols; col++) {
+      const PhoneKey key = keyAt(row, col);
+      char shifted[2] = {0, 0};
+      const char* label = key.label;
+      if (shiftState && key.action == KeyAction::Char && label != nullptr && label[1] == '\0' && label[0] >= 'a' &&
+          label[0] <= 'z') {
+        shifted[0] = static_cast<char>(label[0] - 'a' + 'A');
+        label = shifted;
       }
+      const bool selected = !cursorMode && row == selectedRow && col == selectedCol;
+      GUI.drawKeyboardKey(renderer, keyRect(pageWidth, pageHeight, row, col), label, selected, nullptr,
+                          themeTypeFor(key));
     }
   }
-
-  const int bottomRowY = keyboardStartY + contentRows * (keyHeight + keySpacing) + bottomRowGap;
-
-  struct BottomKeyInfo {
-    KeyboardKeyType themeType;
-    const char* label;
-  };
-  const BottomKeyInfo bottomKeys[BOTTOM_KEY_COUNT] = {
-      {(symMode || urlMode || inputType == InputType::Url) ? KeyboardKeyType::Disabled : KeyboardKeyType::Shift,
-       (symMode || urlMode || inputType == InputType::Url) ? shiftString[0] : shiftString[shiftState]},
-      {KeyboardKeyType::Mode,
-       inputType == InputType::Multiline ? "Enter" : (urlMode ? "abc" : (symMode ? "abc" : "#@!"))},
-      {inputType == InputType::Url ? KeyboardKeyType::Mode : KeyboardKeyType::Space,
-       inputType == InputType::Url ? "URL" : nullptr},
-      {KeyboardKeyType::Del, nullptr},
-      {KeyboardKeyType::Ok, tr(STR_OK_BUTTON)},
-  };
-
-  for (int i = 0; i < BOTTOM_KEY_COUNT; i++) {
-    const int keyX = bottomLeftMargin + i * (bottomKeyWidth + bkSpacing);
-    GUI.drawKeyboardKey(renderer, Rect{keyX, bottomRowY, bottomKeyWidth, bottomKeyHeight}, bottomKeys[i].label, false,
-                        nullptr, bottomKeys[i].themeType);
-  }
-
-  renderer.drawRoundedRect(closeX, closeY, closeSize, closeSize, 2, 8, true);
-  const int closeInset = 12;
-  renderer.drawLine(closeX + closeInset, closeY + closeInset, closeX + closeSize - closeInset,
-                    closeY + closeSize - closeInset, 2, true);
-  renderer.drawLine(closeX + closeSize - closeInset, closeY + closeInset, closeX + closeInset,
-                    closeY + closeSize - closeInset, 2, true);
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
@@ -947,14 +969,13 @@ int KeyboardEntryActivity::textFieldTop() const {
 
 int KeyboardEntryActivity::keyboardKeyOriginY(int pageHeight) const {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
-  return pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing -
-         (metrics.keyboardKeyHeight + metrics.keyboardKeySpacing) * getContentRowCount() -
-         metrics.keyboardBottomKeyHeight - bottomRowGap + metrics.keyboardVerticalOffset;
+  const int height = keyHeightFor(pageHeight);
+  const int block = kRows * height + (kRows - 1) * kKeyGap;
+  return pageHeight - metrics.buttonHintsHeight - 8 - block;
 }
 
 void KeyboardEntryActivity::keyboardCloseButton(int pageWidth, int keyOriginY, int& x, int& y, int& size) const {
-  size = 40;
-  x = pageWidth - 12 - size;
-  y = keyOriginY - 8 - size;
+  size = 0;
+  x = pageWidth;
+  y = keyOriginY;
 }

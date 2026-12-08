@@ -1,0 +1,45 @@
+#pragma once
+
+#include "components/themes/BaseTheme.h"
+
+class GfxRenderer;
+
+// The home status row: brightness, battery, and the rule under them.
+// Settings uses the same row, with a back button in the clock's place.
+namespace StatusChrome {
+
+constexpr int kSide = 18;
+constexpr int kStatusY = 12;
+constexpr int kBlockShadow = 6;
+
+// Solid offset shadow used under home tiles, settings cards, and the side rails.
+void drawBlockShadow(GfxRenderer& renderer, int x, int y, int width, int height, int radius);
+
+int statusLine(const GfxRenderer& renderer);
+int ruleY(const GfxRenderer& renderer);
+int contentTop(const GfxRenderer& renderer);
+
+void drawRightCluster(GfxRenderer& renderer, int pageWidth);
+void drawRule(GfxRenderer& renderer, int pageWidth);
+Rect backlightHitRect(const GfxRenderer& renderer, int pageWidth);
+
+struct BrightnessModal {
+  Rect card;
+  Rect slider;
+  Rect toggle;
+};
+
+BrightnessModal brightnessModal(int pageWidth, int pageHeight);
+int sliderLevelForTap(const Rect& slider, int x);
+void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal);
+
+void setBrightnessPoint(int level);
+void toggleBacklightPower();
+
+// Pill used on the left of a top bar. x and y are the pill's top-left.
+Rect backButtonRect(const GfxRenderer& renderer, int x, int y);
+// Back pill in the clock's place on the status row.
+Rect statusBackButton(const GfxRenderer& renderer);
+void drawBackButton(GfxRenderer& renderer, const Rect& button);
+
+}  // namespace StatusChrome

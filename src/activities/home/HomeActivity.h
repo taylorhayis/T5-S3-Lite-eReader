@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "../Activity.h"
@@ -15,12 +16,22 @@ class HomeActivity final : public Activity {
   bool recentsLoading = false;
   bool recentsLoaded = false;
   bool firstRenderDone = false;
-  bool hasOpdsServers = false;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
   uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
   std::vector<RecentBook> recentBooks;
   std::string lastVisibleTextPrewarmKey;
+  std::string pageLabel;
+  std::string percentLabel;
+  std::string chapterLabel;
+  int progressPercent = -1;
+  int bookCount = 0;
+  int recentCount = 0;
+  int noteCount = 0;
+  bool brightnessOpen = false;
+  void loadHomeDetails();
+  void setBrightnessPoint(int level);
+  void toggleBacklightPower();
   void onSelectBook(const std::string& path);
   void onFileBrowserOpen();
   void onRecentsOpen();

@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <Board.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -16,28 +17,79 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
-#include "components/UITheme.h"
+#include "components/StatusChrome.h"
+#include "components/icons/book.h"
+#include "components/icons/file24.h"
+#include "components/icons/folder.h"
+#include "components/icons/image24.h"
+#include "components/icons/text24.h"
 #include "fontIds.h"
 
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr char UTF8_ELLIPSIS[] = "\xE2\x80\xA6";
-constexpr int kTransferButtonHeight = 58;
+constexpr int kCardGap = 12;
+constexpr int kCardRadius = 16;
+constexpr int kActionRowGap = 8;
 
-void appendTextKey(std::string& key, const std::string& text) {
-  if (text.empty()) {
-    return;
+struct FileActionLayout {
+  Rect card = Rect(0, 0, 0, 0);
+  Rect back = Rect(0, 0, 0, 0);
+  Rect rows[3] = {Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), Rect(0, 0, 0, 0)};
+  int rowCount = 0;
+};
+
+FileActionLayout layoutFileActions(const GfxRenderer& renderer, const int rowCount) {
+  FileActionLayout layout;
+  layout.rowCount = std::min(rowCount, 3);
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  const int line = renderer.getLineHeight(UI_12_FONT_ID);
+  const int rowH = 12 + line + 12;
+  const int backH = StatusChrome::statusLine(renderer) + 8;
+  const int headerH = 14 + backH + 12;
+  const int cardW = pageWidth - 36;
+  const int cardX = (pageWidth - cardW) / 2;
+  const int cardH = headerH + layout.rowCount * rowH + std::max(0, layout.rowCount - 1) * kActionRowGap + 14;
+  int cardY = (pageHeight - cardH) / 2;
+  if (cardY < 24) cardY = 24;
+  layout.card = Rect{cardX, cardY, cardW, cardH};
+  layout.back = StatusChrome::backButtonRect(renderer, cardX + 14, cardY + 14);
+  const int rowX = cardX + 14;
+  const int rowW = cardW - 28;
+  int rowY = layout.back.y + layout.back.height + 12;
+  for (int i = 0; i < layout.rowCount; ++i) {
+    layout.rows[i] = Rect{rowX, rowY, rowW, rowH};
+    rowY += rowH + kActionRowGap;
   }
-  key.push_back('\n');
-  key += text;
+  return layout;
 }
 
-void recordRoleText(FontCacheManager* fcm, const int systemFontId, const TextRole role, const char* text,
-                    const EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
-  if (fcm == nullptr || text == nullptr || text[0] == '\0') {
-    return;
+void drawFileActions(GfxRenderer& renderer, const OptionSheet& actions) {
+  const FileActionLayout layout = layoutFileActions(renderer, actions.count());
+  const int line = renderer.getLineHeight(UI_12_FONT_ID);
+  StatusChrome::drawBlockShadow(renderer, layout.card.x, layout.card.y, layout.card.width, layout.card.height, 20);
+  renderer.fillRoundedRect(layout.card.x, layout.card.y, layout.card.width, layout.card.height, 20, Color::White);
+  renderer.drawRoundedRect(layout.card.x, layout.card.y, layout.card.width, layout.card.height, 3, 20, true);
+  StatusChrome::drawBackButton(renderer, layout.back);
+
+  const int titleX = layout.back.x + layout.back.width + 12;
+  const int titleMax = std::max(24, layout.card.x + layout.card.width - 14 - titleX);
+  const std::string title = renderer.truncatedText(UI_12_FONT_ID, actions.title().c_str(), titleMax, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, titleX, layout.back.y + (layout.back.height - line) / 2, title.c_str(), true,
+                    EpdFontFamily::BOLD);
+
+  for (int i = 0; i < layout.rowCount; ++i) {
+    const Rect& row = layout.rows[i];
+    const bool focused = i == actions.cursor();
+    StatusChrome::drawBlockShadow(renderer, row.x, row.y, row.width, row.height, kCardRadius);
+    renderer.fillRoundedRect(row.x, row.y, row.width, row.height, kCardRadius, Color::White);
+    renderer.drawRoundedRect(row.x, row.y, row.width, row.height, focused ? 3 : 2, kCardRadius, true);
+    const std::string label =
+        renderer.truncatedText(UI_12_FONT_ID, actions.choice(i).c_str(), row.width - 28, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, row.x + 14, row.y + (row.height - line) / 2, label.c_str(), true,
+                      EpdFontFamily::BOLD);
   }
-  fcm->recordText(text, BaseTheme::resolveTextFontId(systemFontId, role), style);
 }
 
 std::string trimSpaces(std::string name) {
@@ -81,28 +133,89 @@ std::string cacheDirFor(const std::string& path) {
   if (prefix == nullptr) return "";
   return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
 }
+
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+int cardHeight(const GfxRenderer& renderer) {
+  return 16 + renderer.getLineHeight(UI_12_FONT_ID) + 4 + renderer.getLineHeight(UI_10_FONT_ID) + 16;
+}
+
+struct BrowserLayout {
+  Rect back;
+  int titleY = 0;
+  int pathY = 0;
+  int listTop = 0;
+  int cardH = 0;
+  int cardX = 0;
+  int cardW = 0;
+  int fileSlots = 1;
+};
+
+Rect backButton(const GfxRenderer& renderer) {
+  const int line = StatusChrome::statusLine(renderer);
+  const int height = line + 8;
+  const int y = StatusChrome::kStatusY + (line - height) / 2;
+  return StatusChrome::backButtonRect(renderer, StatusChrome::kSide, y);
+}
+
+BrowserLayout layoutBrowser(const GfxRenderer& renderer) {
+  BrowserLayout layout;
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  layout.back = backButton(renderer);
+  layout.cardH = cardHeight(renderer);
+  layout.cardX = StatusChrome::kSide;
+  layout.cardW = std::max(40, pageWidth - StatusChrome::kSide * 2);
+  layout.titleY = StatusChrome::contentTop(renderer);
+  layout.pathY = layout.titleY + renderer.getLineHeight(UI_12_FONT_ID) + 4;
+  const int cursor = layout.pathY + renderer.getLineHeight(UI_10_FONT_ID) + 16;
+  layout.listTop = cursor;
+  const int available = pageHeight - cursor - StatusChrome::kSide - StatusChrome::kBlockShadow;
+  const int stride = layout.cardH + kCardGap;
+  layout.fileSlots = std::max(1, (available + kCardGap) / std::max(1, stride));
+  return layout;
+}
+
+Rect fileCardRect(const BrowserLayout& layout, const int row) {
+  return Rect{layout.cardX, layout.listTop + row * (layout.cardH + kCardGap), layout.cardW, layout.cardH};
+}
+
+const uint8_t* iconForEntry(const std::string& name, int& size) {
+  size = 32;
+  if (!name.empty() && name.back() == '/') return FolderIcon;
+  if (FsHelpers::hasEpubExtension(name) || FsHelpers::hasXtcExtension(name)) return BookIcon;
+  size = 24;
+  if (FsHelpers::hasTxtExtension(name) || FsHelpers::hasMarkdownExtension(name)) return Text24Icon;
+  if (FsHelpers::hasBmpExtension(name)) return Image24Icon;
+  return File24Icon;
+}
 }  // namespace
 
-Rect FileBrowserActivity::transferButtonRect() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int y = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
-  constexpr int side = 14;
-  return Rect{side, y, std::max(0, renderer.getScreenWidth() - side * 2), kTransferButtonHeight};
-}
-
-int FileBrowserActivity::listContentTop() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  int top = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
-  if (showsTransferButton()) top += kTransferButtonHeight + metrics.verticalSpacing;
-  return top;
-}
-
 int FileBrowserActivity::pageItemCount() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
-  const int pathReserved = pathLineHeight + metrics.verticalSpacing;
-  const int transferReserved = showsTransferButton() ? kTransferButtonHeight + metrics.verticalSpacing : 0;
-  return std::max(1, UITheme::getNumberOfItemsPerPage(renderer, true, false, true, false, pathReserved + transferReserved));
+  return layoutBrowser(renderer).fileSlots;
+}
+
+void FileBrowserActivity::navigateUp() {
+  if (basepath != "/") {
+    const std::string oldPath = basepath;
+    basepath.replace(basepath.find_last_of('/'), std::string::npos, "");
+    if (basepath.empty()) basepath = "/";
+    loadFiles();
+
+    const auto pos = oldPath.find_last_of('/');
+    const std::string dirName = oldPath.substr(pos + 1) + "/";
+    selectorIndex = findEntry(dirName);
+    requestUpdate();
+  } else if (mode == Mode::PickFirmware) {
+    ActivityResult res;
+    res.isCancelled = true;
+    setResult(std::move(res));
+    finish();
+  } else {
+    onGoHome();
+  }
 }
 
 void FileBrowserActivity::loadFiles() {
@@ -356,6 +469,25 @@ void FileBrowserActivity::applyRename(const std::string& fullPath, const std::st
 }
 
 void FileBrowserActivity::loop() {
+  if (brightnessOpen) {
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1);
+      requestUpdate();
+    });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1);
+      requestUpdate();
+    });
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      brightnessOpen = false;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+    }
+    return;
+  }
+
   if (fileActions_.isOpen()) {
     buttonNavigator.onNext([this] {
       fileActions_.move(1);
@@ -421,29 +553,8 @@ void FileBrowserActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    // Short press: go up one directory, or go home if at root
     if (mappedInput.getHeldTime() < GO_HOME_MS) {
-      if (basepath != "/") {
-        const std::string oldPath = basepath;
-
-        basepath.replace(basepath.find_last_of('/'), std::string::npos, "");
-        if (basepath.empty()) basepath = "/";
-        loadFiles();
-
-        const auto pos = oldPath.find_last_of('/');
-        const std::string dirName = oldPath.substr(pos + 1) + "/";
-        selectorIndex = findEntry(dirName);
-
-        requestUpdate();
-      } else if (mode == Mode::PickFirmware) {
-        // Firmware picker at root: cancel back to caller instead of going home.
-        ActivityResult res;
-        res.isCancelled = true;
-        setResult(std::move(res));
-        finish();
-      } else {
-        onGoHome();
-      }
+      navigateUp();
     }
   }
 
@@ -470,69 +581,77 @@ void FileBrowserActivity::loop() {
 }
 
 bool FileBrowserActivity::onTouchTap(int16_t x, int16_t y) {
-  if (fileActions_.isOpen()) {
-    const int hit = fileActions_.tap(renderer, x, y, 0);
-    if (hit == -2) {
-      fileActions_.close();
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
+    if (containsPoint(modal.slider, x, y)) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
       requestUpdate();
-    } else if (hit == -3) {
-      fileActions_.page(-1);
+      return true;
+    }
+    if (containsPoint(modal.toggle, x, y)) {
+      StatusChrome::toggleBacklightPower();
       requestUpdate();
-    } else if (hit == -4) {
-      fileActions_.page(1);
+      return true;
+    }
+    if (!containsPoint(modal.card, x, y)) {
+      brightnessOpen = false;
       requestUpdate();
-    } else if (hit >= 0) {
-      applyFileAction(hit);
     }
     return true;
   }
 
-  if (showsTransferButton()) {
-    const Rect transfer = transferButtonRect();
-    if (x >= transfer.x && x < transfer.x + transfer.width && y >= transfer.y && y < transfer.y + transfer.height) {
-      activityManager.goToFileTransfer();
+  if (fileActions_.isOpen()) {
+    const FileActionLayout layout = layoutFileActions(renderer, fileActions_.count());
+    if (containsPoint(layout.back, x, y)) {
+      fileActions_.close();
+      requestUpdate();
       return true;
     }
+    for (int i = 0; i < layout.rowCount; ++i) {
+      if (!containsPoint(layout.rows[i], x, y)) continue;
+      applyFileAction(i);
+      return true;
+    }
+    if (!containsPoint(layout.card, x, y)) {
+      fileActions_.close();
+      requestUpdate();
+    }
+    return true;
   }
 
-  if (files.empty()) return false;
-
-  const auto pageHeight = renderer.getScreenHeight();
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
-  const int pathReserved = pathLineHeight + metrics.verticalSpacing;
-  const int contentTop = listContentTop();
-  const int contentHeight =
-      pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing - pathReserved;
-  const int rowHeight = metrics.listRowHeight;
-  if (rowHeight <= 0 || y < contentTop || y >= contentTop + contentHeight) {
-    return false;
+  const BrowserLayout layout = layoutBrowser(renderer);
+  if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {
+    brightnessOpen = true;
+    requestUpdate();
+    return true;
+  }
+  if (containsPoint(layout.back, x, y)) {
+    navigateUp();
+    return true;
   }
 
-  const int pageItems = std::max(1, contentHeight / rowHeight);
-  const int row = (y - contentTop) / rowHeight;
-  if (row < 0 || row >= pageItems) {
-    return false;
-  }
-
-  const size_t pageStartIndex = (selectorIndex / pageItems) * pageItems;
-  const size_t touchedIndex = pageStartIndex + static_cast<size_t>(row);
-  if (touchedIndex >= files.size()) {
-    return false;
-  }
-
-  selectorIndex = touchedIndex;
-  confirmPressStarted = false;
-  if (mode == Mode::Books && files[touchedIndex].back() != '/') {
-    openFileActions();
-  } else {
-    openSelectedEntry();
+  const int pageItems = layout.fileSlots;
+  const size_t pageStartIndex = (selectorIndex / static_cast<size_t>(pageItems)) * static_cast<size_t>(pageItems);
+  for (int row = 0; row < pageItems; ++row) {
+    const size_t index = pageStartIndex + static_cast<size_t>(row);
+    if (index >= files.size()) break;
+    if (!containsPoint(fileCardRect(layout, row), x, y)) continue;
+    selectorIndex = index;
+    confirmPressStarted = false;
+    if (mode == Mode::Books && files[index].back() != '/') {
+      openFileActions();
+    } else {
+      openSelectedEntry();
+    }
+    return true;
   }
   return true;
 }
 
 bool FileBrowserActivity::onTouchSwipe(int16_t, int16_t startY, int16_t, int16_t endY) {
-  if (fileActions_.isOpen()) return true;
+  if (brightnessOpen || fileActions_.isOpen()) return true;
 
   constexpr int kVerticalSwipeMinimum = 70;
   const int verticalDistance = static_cast<int>(endY) - startY;
@@ -550,147 +669,130 @@ bool FileBrowserActivity::onTouchSwipe(int16_t, int16_t startY, int16_t, int16_t
 }
 
 std::string getFileName(std::string filename) {
+  if (filename.empty()) return filename;
   if (filename.back() == '/') {
     filename.pop_back();
-    if (!UITheme::getInstance().getTheme().showsFileIcons()) {
-      return "[" + filename + "]";
-    }
     return filename;
   }
   const auto pos = filename.rfind('.');
+  if (pos == std::string::npos || pos == 0) return filename;
   return filename.substr(0, pos);
 }
 
-std::string getFileExtension(std::string filename) {
-  if (filename.back() == '/') {
-    return "";
-  }
+std::string entrySubtitle(const std::string& filename) {
+  if (!filename.empty() && filename.back() == '/') return "Folder";
   const auto pos = filename.rfind('.');
-  return filename.substr(pos);
+  if (pos == std::string::npos || pos == 0) return "";
+  std::string ext = filename.substr(pos + 1);
+  for (char& c : ext) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return ext;
+}
+
+std::string leftTruncate(const GfxRenderer& renderer, const int fontId, const std::string& text, const int maxWidth) {
+  if (renderer.getTextWidth(fontId, text.c_str()) <= maxWidth) return text;
+  const int available = maxWidth - renderer.getTextWidth(fontId, UTF8_ELLIPSIS);
+  const char* p = text.c_str();
+  while (*p) {
+    if (renderer.getTextWidth(fontId, p) <= available) break;
+    ++p;
+    while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
+  }
+  return std::string(UTF8_ELLIPSIS) + p;
+}
+
+void drawBrowserCard(GfxRenderer& renderer, const Rect& card, const bool focused, const uint8_t* icon, const int iconSize,
+                     const std::string& title, const std::string& subtitle) {
+  StatusChrome::drawBlockShadow(renderer, card.x, card.y, card.width, card.height, kCardRadius);
+  renderer.fillRoundedRect(card.x, card.y, card.width, card.height, kCardRadius, Color::White);
+  renderer.drawRoundedRect(card.x, card.y, card.width, card.height, focused ? 3 : 2, kCardRadius, true);
+
+  const int iconX = card.x + 16 + (32 - iconSize) / 2;
+  const int iconY = card.y + (card.height - iconSize) / 2;
+  if (icon != nullptr) renderer.drawIcon(icon, iconX, iconY, iconSize, iconSize);
+
+  const int textX = card.x + 16 + 32 + 12;
+  const int textW = std::max(24, card.x + card.width - 16 - textX);
+  const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int subtitleH = renderer.getLineHeight(UI_10_FONT_ID);
+  const int blockH = subtitle.empty() ? titleH : titleH + 4 + subtitleH;
+  int textY = card.y + (card.height - blockH) / 2;
+  const std::string shown = renderer.truncatedText(UI_12_FONT_ID, title.c_str(), textW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, textX, textY, shown.c_str(), true, EpdFontFamily::BOLD);
+  if (!subtitle.empty()) {
+    textY += titleH + 4;
+    const std::string detail = renderer.truncatedText(UI_10_FONT_ID, subtitle.c_str(), textW);
+    renderer.drawText(UI_10_FONT_ID, textX, textY, detail.c_str());
+  }
 }
 
 void FileBrowserActivity::render(RenderLock&&) {
-  if (fileActions_.isOpen()) {
-    fileActions_.draw(renderer, 0);
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-    renderer.displayBuffer();
-    return;
-  }
+  const int pageWidth = renderer.getScreenWidth();
+  const BrowserLayout layout = layoutBrowser(renderer);
+  const int pageItems = layout.fileSlots;
+  const size_t pageStartIndex =
+      files.empty() ? 0 : (selectorIndex / static_cast<size_t>(pageItems)) * static_cast<size_t>(pageItems);
+  const size_t pageEndIndex = std::min(files.size(), pageStartIndex + static_cast<size_t>(pageItems));
+
+  std::string folderName = (mode == Mode::PickFirmware)
+                               ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
+                               : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
+  const int pages = files.empty() ? 1 : (static_cast<int>(files.size()) + pageItems - 1) / pageItems;
+  const int page = files.empty() ? 1 : static_cast<int>(selectorIndex / static_cast<size_t>(pageItems)) + 1;
+  const std::string pageLabel = pages > 1 ? std::to_string(page) + " / " + std::to_string(pages) : std::string();
+  const int pageLabelW = pageLabel.empty() ? 0 : renderer.getTextWidth(UI_12_FONT_ID, pageLabel.c_str());
+  const int titleMaxW = std::max(40, pageWidth - StatusChrome::kSide * 2 - (pageLabelW > 0 ? pageLabelW + 12 : 0));
+  const std::string pathShown = leftTruncate(renderer, UI_10_FONT_ID, basepath, pageWidth - StatusChrome::kSide * 2);
 
   renderer.clearScreen();
+  StatusChrome::drawBackButton(renderer, layout.back);
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
 
-  const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-  const auto& metrics = UITheme::getInstance().getMetrics();
-
-  std::string folderName =
-      (mode == Mode::PickFirmware)
-          ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
-          : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
-  const TextRole folderTitleRole =
-      (mode == Mode::PickFirmware || basepath == "/") ? TextRole::System : TextRole::UserContent;
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str(), nullptr,
-                 folderTitleRole);
-  if (showsTransferButton()) {
-    drawBigButton(renderer, transferButtonRect(), tr(STR_FILE_TRANSFER), "", false);
+  const std::string title = renderer.truncatedText(UI_12_FONT_ID, folderName.c_str(), titleMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, StatusChrome::kSide, layout.titleY, title.c_str(), true, EpdFontFamily::BOLD);
+  if (!pageLabel.empty()) {
+    renderer.drawText(UI_12_FONT_ID, pageWidth - StatusChrome::kSide - pageLabelW, layout.titleY, pageLabel.c_str());
   }
+  renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, layout.pathY, pathShown.c_str());
 
-  const int pathLineHeight = BaseTheme::getLineHeightForRole(renderer, SMALL_FONT_ID, TextRole::UserContent);
-  const int pathReserved = pathLineHeight + metrics.verticalSpacing;
-  const int contentTop = listContentTop();
-  const int contentHeight =
-      pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing - pathReserved;
-  const int pageItems = std::max(1, contentHeight / std::max(1, metrics.listRowHeight));
-
-  std::string visibleTextKey;
-  if (folderTitleRole == TextRole::UserContent) {
-    appendTextKey(visibleTextKey, folderName);
-  }
-  appendTextKey(visibleTextKey, basepath);
-  if (!files.empty()) {
-    const size_t pageStartIndex = (selectorIndex / static_cast<size_t>(pageItems)) * static_cast<size_t>(pageItems);
-    const size_t pageEndIndex = std::min(files.size(), pageStartIndex + static_cast<size_t>(pageItems));
+  if (auto* fcm = renderer.getFontCacheManager()) {
+    std::string visibleTextKey = folderName + "\n" + pathShown;
     for (size_t i = pageStartIndex; i < pageEndIndex; ++i) {
-      appendTextKey(visibleTextKey, getFileName(files[i]));
-      appendTextKey(visibleTextKey, getFileExtension(files[i]));
+      visibleTextKey += "\n" + getFileName(files[i]) + "\n" + entrySubtitle(files[i]);
     }
-  }
-
-  if (auto* fcm = renderer.getFontCacheManager();
-      fcm != nullptr && visibleTextKey != lastVisibleTextPrewarmKey) {
-    fcm->resetRecordedText();
-    if (folderTitleRole == TextRole::UserContent) {
-      recordRoleText(fcm, UI_12_FONT_ID, folderTitleRole, folderName.c_str(), EpdFontFamily::BOLD);
-      recordRoleText(fcm, UI_12_FONT_ID, folderTitleRole, UTF8_ELLIPSIS, EpdFontFamily::BOLD);
-    }
-    recordRoleText(fcm, SMALL_FONT_ID, TextRole::UserContent, basepath.c_str());
-    recordRoleText(fcm, SMALL_FONT_ID, TextRole::UserContent, UTF8_ELLIPSIS);
-    if (!files.empty()) {
-      const size_t pageStartIndex = (selectorIndex / static_cast<size_t>(pageItems)) * static_cast<size_t>(pageItems);
-      const size_t pageEndIndex = std::min(files.size(), pageStartIndex + static_cast<size_t>(pageItems));
+    if (visibleTextKey != lastVisibleTextPrewarmKey) {
+      fcm->resetRecordedText();
+      fcm->recordText(title.c_str(), UI_12_FONT_ID, EpdFontFamily::BOLD);
+      fcm->recordText(pathShown.c_str(), UI_10_FONT_ID, EpdFontFamily::REGULAR);
       for (size_t i = pageStartIndex; i < pageEndIndex; ++i) {
-        const std::string itemName = getFileName(files[i]);
-        const std::string itemExtension = getFileExtension(files[i]);
-        recordRoleText(fcm, UI_10_FONT_ID, TextRole::UserContent, itemName.c_str());
-        recordRoleText(fcm, UI_10_FONT_ID, TextRole::UserContent, itemExtension.c_str());
+        fcm->recordText(getFileName(files[i]).c_str(), UI_12_FONT_ID, EpdFontFamily::BOLD);
+        const std::string subtitle = entrySubtitle(files[i]);
+        if (!subtitle.empty()) fcm->recordText(subtitle.c_str(), UI_10_FONT_ID, EpdFontFamily::REGULAR);
       }
+      fcm->prewarmRecordedText();
+      lastVisibleTextPrewarmKey = visibleTextKey;
     }
-    fcm->prewarmRecordedText();
-    lastVisibleTextPrewarmKey = visibleTextKey;
   }
 
   if (files.empty()) {
     const char* emptyMsg = (mode == Mode::PickFirmware) ? tr(STR_NO_BIN_FILES) : tr(STR_NO_FILES_FOUND);
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, contentTop + 20, emptyMsg);
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, layout.listTop, emptyMsg);
   } else {
-    GUI.drawList(
-        renderer, Rect{0, contentTop, pageWidth, contentHeight}, files.size(), selectorIndex,
-        [this](int index) { return getFileName(files[index]); }, nullptr,
-        [this](int index) { return UITheme::getFileIcon(files[index]); },
-        [this](int index) { return getFileExtension(files[index]); }, false, TextRole::UserContent);
-  }
-
-  // Full path display
-  {
-    const int pathY = pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing - pathLineHeight;
-    const int separatorY = pathY - metrics.verticalSpacing / 2;
-    renderer.drawLine(0, separatorY, pageWidth - 1, separatorY, 3, true);
-    const int pathMaxWidth = pageWidth - metrics.contentSidePadding * 2;
-    // Left-truncate so the deepest directory is always visible
-    const char* pathStr = basepath.c_str();
-    const char* pathDisplay = pathStr;
-    char leftTruncBuf[256];
-    if (BaseTheme::getTextWidthForRole(renderer, SMALL_FONT_ID, TextRole::UserContent, pathStr) > pathMaxWidth) {
-      const char ellipsis[] = "\xe2\x80\xa6";  // UTF-8 ellipsis (…)
-      const int ellipsisWidth =
-          BaseTheme::getTextWidthForRole(renderer, SMALL_FONT_ID, TextRole::UserContent, ellipsis);
-      const int available = pathMaxWidth - ellipsisWidth;
-      // Walk forward from the start until the suffix fits, skipping UTF-8 continuation bytes
-      const char* p = pathStr;
-      while (*p) {
-        if (BaseTheme::getTextWidthForRole(renderer, SMALL_FONT_ID, TextRole::UserContent, p) <= available) break;
-        ++p;
-        while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
-      }
-      snprintf(leftTruncBuf, sizeof(leftTruncBuf), "%s%s", ellipsis, p);
-      pathDisplay = leftTruncBuf;
+    for (size_t i = pageStartIndex; i < pageEndIndex; ++i) {
+      const int row = static_cast<int>(i - pageStartIndex);
+      int iconSize = 32;
+      const uint8_t* icon = iconForEntry(files[i], iconSize);
+      drawBrowserCard(renderer, fileCardRect(layout, row), i == selectorIndex, icon, iconSize, getFileName(files[i]),
+                      entrySubtitle(files[i]));
     }
-    BaseTheme::drawTextForRole(renderer, SMALL_FONT_ID, TextRole::UserContent, metrics.contentSidePadding, pathY,
-                               pathDisplay);
   }
 
-  // Help text
-  const char* backLabel = (basepath == "/") ? (mode == Mode::PickFirmware ? tr(STR_BACK) : tr(STR_HOME)) : tr(STR_BACK);
-  // In PickFirmware mode, Confirm on a .bin returns the path to the caller (not "open"); show
-  // STR_SELECT instead. Directories in the same picker still descend, so keep STR_OPEN there.
-  const bool selectingFirmwareFile = mode == Mode::PickFirmware && !files.empty() && files[selectorIndex].back() != '/';
-  const char* confirmLabel = files.empty() ? "" : (selectingFirmwareFile ? tr(STR_SELECT) : tr(STR_OPEN));
-  const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, files.empty() ? "" : tr(STR_DIR_UP),
-                                            files.empty() ? "" : tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-
-  renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
+  if (fileActions_.isOpen()) {
+    drawFileActions(renderer, fileActions_);
+  } else if (brightnessOpen) {
+    StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
+  }
+  renderer.displayBuffer();
 }
 
 size_t FileBrowserActivity::findEntry(const std::string& name) const {

@@ -23,6 +23,7 @@ class StatusBarSettingsActivity final : public Activity {
 
   int selectedIndex = 0;
   int visibleItemCount = 0;
+  bool brightnessOpen = false;
 
   void handleSelection();
 };

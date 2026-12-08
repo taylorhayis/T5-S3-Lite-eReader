@@ -1,19 +1,30 @@
 #include "CalibreConnectActivity.h"
 
+#include <algorithm>
+
+#include <Board.h>
 #include <ESPmDNS.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "WifiSelectionActivity.h"
-#include "components/UITheme.h"
+#include "components/StatusChrome.h"
 #include "fontIds.h"
 #include "network/WifiRadio.h"
 
 namespace {
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+}  // namespace
+
+namespace {
 constexpr const char* HOSTNAME = "crosspoint";
+constexpr int kRadius = 16;
 }  // namespace
 
 void CalibreConnectActivity::onEnter() {
@@ -96,8 +107,26 @@ void CalibreConnectActivity::stopWebServer() {
 }
 
 void CalibreConnectActivity::loop() {
+  if (brightnessOpen) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1);
+      requestUpdate();
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1);
+      requestUpdate();
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+    }
+  }
+
   if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    exitRequested = true;
+    if (brightnessOpen) {
+      brightnessOpen = false;
+      requestUpdate();
+    } else {
+      exitRequested = true;
+    }
   }
 
   if (webServer && webServer->isRunning()) {
@@ -116,8 +145,13 @@ void CalibreConnectActivity::loop() {
       if ((i & 0x0F) == 0x0F) {
         yield();
         if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-          exitRequested = true;
-          break;
+          if (brightnessOpen) {
+            brightnessOpen = false;
+            requestUpdate();
+          } else {
+            exitRequested = true;
+            break;
+          }
         }
       }
     }
@@ -164,63 +198,104 @@ void CalibreConnectActivity::loop() {
   }
 }
 
+bool CalibreConnectActivity::onTouchTap(int16_t x, int16_t y) {
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
+    if (containsPoint(modal.slider, x, y)) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
+      requestUpdate();
+      return true;
+    }
+    if (containsPoint(modal.toggle, x, y)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+      return true;
+    }
+    if (!containsPoint(modal.card, x, y)) {
+      brightnessOpen = false;
+      requestUpdate();
+    }
+    return true;
+  }
+  if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {
+    brightnessOpen = true;
+    requestUpdate();
+    return true;
+  }
+  if (containsPoint(StatusChrome::statusBackButton(renderer), x, y)) {
+    exitRequested = true;
+    return true;
+  }
+  return true;
+}
+
 void CalibreConnectActivity::render(RenderLock&&) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-
+  const int pageWidth = renderer.getScreenWidth();
   renderer.clearScreen();
+  StatusChrome::drawBackButton(renderer, StatusChrome::statusBackButton(renderer));
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
-  const auto height = renderer.getLineHeight(UI_10_FONT_ID);
-  const auto top = (pageHeight - height) / 2;
+  const int titleY = StatusChrome::contentTop(renderer);
+  renderer.drawText(UI_12_FONT_ID, StatusChrome::kSide, titleY, tr(STR_CALIBRE_WIRELESS), true, EpdFontFamily::BOLD);
+  const int line10 = renderer.getLineHeight(UI_10_FONT_ID);
+  const int line12 = renderer.getLineHeight(UI_12_FONT_ID);
+  const int subtitleY = titleY + line12 + 4;
 
   if (state == CalibreConnectState::SERVER_STARTING) {
-    renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, subtitleY, tr(STR_CALIBRE_STARTING));
   } else if (state == CalibreConnectState::ERROR) {
-    renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, subtitleY, tr(STR_CONNECTION_FAILED), true,
+                      EpdFontFamily::BOLD);
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
-    GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                      connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
+    const std::string where = connectedSSID + " · " + connectedIP;
+    const std::string shown = renderer.truncatedText(UI_10_FONT_ID, where.c_str(), pageWidth - StatusChrome::kSide * 2);
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, subtitleY, shown.c_str());
 
-    int y = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;
-    const auto heightText12 = renderer.getTextHeight(UI_12_FONT_ID);
-    renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_SETUP), true, EpdFontFamily::BOLD);
-    y += heightText12 + metrics.verticalSpacing * 2;
+    const int cardX = StatusChrome::kSide;
+    const int cardW = pageWidth - StatusChrome::kSide * 2;
+    const int cardY = subtitleY + line10 + 16;
+    const char* steps[] = {tr(STR_CALIBRE_INSTRUCTION_1), tr(STR_CALIBRE_INSTRUCTION_2), tr(STR_CALIBRE_INSTRUCTION_3),
+                           tr(STR_CALIBRE_INSTRUCTION_4)};
+    const int cardH = 18 + line12 + 12 + line10 * 4 + 12 + 18;
+    StatusChrome::drawBlockShadow(renderer, cardX, cardY, cardW, cardH, kRadius);
+    renderer.fillRoundedRect(cardX, cardY, cardW, cardH, kRadius, Color::White);
+    renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 2, kRadius, true);
+    int y = cardY + 18;
+    renderer.drawText(UI_12_FONT_ID, cardX + 16, y, tr(STR_CALIBRE_SETUP), true, EpdFontFamily::BOLD);
+    y += line12 + 12;
+    for (const char* step : steps) {
+      const std::string line = renderer.truncatedText(UI_10_FONT_ID, step, cardW - 32);
+      renderer.drawText(UI_10_FONT_ID, cardX + 16, y, line.c_str());
+      y += line10;
+    }
 
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_INSTRUCTION_1));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height, tr(STR_CALIBRE_INSTRUCTION_2));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height * 2, tr(STR_CALIBRE_INSTRUCTION_3));
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y + height * 3, tr(STR_CALIBRE_INSTRUCTION_4));
-
-    y += height * 3 + metrics.verticalSpacing * 4;
-    renderer.drawText(UI_12_FONT_ID, metrics.contentSidePadding, y, tr(STR_CALIBRE_STATUS), true, EpdFontFamily::BOLD);
-    y += heightText12 + metrics.verticalSpacing * 2;
-
+    y = cardY + cardH + 16;
+    renderer.drawText(UI_12_FONT_ID, cardX, y, tr(STR_CALIBRE_STATUS), true, EpdFontFamily::BOLD);
+    y += line12 + 8;
     if (lastProgressTotal > 0 && lastProgressReceived <= lastProgressTotal) {
       std::string label = tr(STR_CALIBRE_RECEIVING);
-      if (!currentUploadName.empty()) {
-        label += ": " + currentUploadName;
-        label = renderer.truncatedText(SMALL_FONT_ID, label.c_str(), pageWidth - metrics.contentSidePadding * 2,
-                                       EpdFontFamily::REGULAR);
-      }
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, label.c_str());
-      GUI.drawProgressBar(renderer,
-                          Rect{metrics.contentSidePadding, y + height + metrics.verticalSpacing,
-                               pageWidth - metrics.contentSidePadding * 2, metrics.progressBarHeight},
-                          lastProgressReceived, lastProgressTotal);
-      y += height + metrics.verticalSpacing * 2 + metrics.progressBarHeight;
+      if (!currentUploadName.empty()) label += currentUploadName;
+      label = renderer.truncatedText(UI_10_FONT_ID, label.c_str(), cardW);
+      renderer.drawText(UI_10_FONT_ID, cardX, y, label.c_str());
+      y += line10 + 8;
+      renderer.fillRoundedRect(cardX, y, cardW, 8, 4, Color::LightGray);
+      const int fillW = std::max(lastProgressReceived > 0 ? 8 : 0,
+                                 static_cast<int>(cardW * lastProgressReceived / lastProgressTotal));
+      if (fillW > 0) renderer.fillRoundedRect(cardX, y, std::min(cardW, fillW), 8, 4, Color::Black);
+      y += 16;
     }
-
     if (lastCompleteAt > 0 && (millis() - lastCompleteAt) < 6000) {
       std::string msg = std::string(tr(STR_CALIBRE_RECEIVED)) + lastCompleteName;
-      msg = renderer.truncatedText(SMALL_FONT_ID, msg.c_str(), pageWidth - metrics.contentSidePadding * 2,
-                                   EpdFontFamily::REGULAR);
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, msg.c_str());
+      msg = renderer.truncatedText(UI_10_FONT_ID, msg.c_str(), cardW);
+      renderer.drawText(UI_10_FONT_ID, cardX, y, msg.c_str());
     }
+  }
 
-    const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (brightnessOpen) {
+    StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
   }
   renderer.displayBuffer();
 }

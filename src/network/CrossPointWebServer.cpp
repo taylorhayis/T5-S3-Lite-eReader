@@ -1344,11 +1344,15 @@ void CrossPointWebServer::handlePostSettings() {
       case SettingType::VALUE: {
         const int val = doc[s.key].as<int>();
         if (val >= s.valueRange.min && val <= s.valueRange.max) {
-          if (s.valuePtr) {
-            SETTINGS.*(s.valuePtr) = static_cast<uint8_t>(val);
-            if (s.valuePtr == &CrossPointSettings::backlightLevel) {
-              backlightChanged = true;
+          if (s.valuePtr == &CrossPointSettings::backlightLevel) {
+            if (val == 0) {
+              SETTINGS.setBacklightEnabled(false);
+            } else {
+              SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(val));
             }
+            backlightChanged = true;
+          } else if (s.valuePtr) {
+            SETTINGS.*(s.valuePtr) = static_cast<uint8_t>(val);
           }
           applied++;
         }
@@ -1381,7 +1385,7 @@ void CrossPointWebServer::handlePostSettings() {
   }
 
   if (backlightChanged) {
-    Board::setBacklightLevel(SETTINGS.backlightLevel);
+    Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
   }
   if (timeZoneChanged) {
     halClock.configure(SETTINGS.timeZoneId, SETTINGS.rtcStoresUtc != 0, SETTINGS.rtcVariantHint,

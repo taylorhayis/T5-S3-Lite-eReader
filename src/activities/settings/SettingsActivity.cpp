@@ -1,160 +1,392 @@
 #include "SettingsActivity.h"
 
 #include <Board.h>
-
-#include <cstring>
 #include <GfxRenderer.h>
+#include <HalClock.h>
+#include <HalDisplay.h>
+#include <HalPowerManager.h>
+#include <I18n.h>
 #include <TimeZoneCatalog.h>
 
+#include <algorithm>
+#include <string>
+
 #include "BatteryStatusActivity.h"
-#include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "CrossPointSettings.h"
-#include "FontDownloadActivity.h"
-#include "FontSelectionActivity.h"
 #include "KOReaderSettingsActivity.h"
 #include "LanguageSelectActivity.h"
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
-#include "SdCardFontGlobals.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "StatusBarSettingsActivity.h"
+#include "TimeSettingsActivity.h"
 #include "TimeZoneSelectActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "components/OptionSheet.h"
 #include "components/SettingChoices.h"
-#include "components/UITheme.h"
+#include "components/StatusChrome.h"
 #include "fontIds.h"
 
-const StrId SettingsActivity::categoryNames[categoryCount] = {StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
-                                                              StrId::STR_CAT_CONTROLS, StrId::STR_CAT_SYSTEM};
+namespace {
 
-void SettingsActivity::rebuildSettingsLists() {
-  displaySettings.clear();
-  readerSettings.clear();
-  controlsSettings.clear();
-  systemSettings.clear();
+constexpr int kCategoryCount = 5;
+constexpr int kMaxRows = 5;
+constexpr int kCardGap = 14;
+constexpr int kRailGap = 12;
+constexpr int kCardPadTop = 18;
+constexpr int kTitlePillGap = 12;
+constexpr int kPillH = 40;
+constexpr int kCardPadBottom = 18;
+constexpr int kCorner = 18;
 
-  sdFontSystem.refreshIfDirty();
+enum class RowKind { Toggle, Sleep, TimeZone, Language, Battery, Clock, Action };
 
-  for (const auto& setting : getSettingsList(&sdFontSystem.registry())) {
-    if (setting.category == StrId::STR_NONE_OPT) continue;
-    if (setting.category == StrId::STR_CAT_DISPLAY) {
-      displaySettings.push_back(setting);
-    } else if (setting.category == StrId::STR_CAT_READER) {
-      readerSettings.push_back(setting);
-    } else if (setting.category == StrId::STR_CAT_CONTROLS) {
-      controlsSettings.push_back(setting);
-    } else if (setting.category == StrId::STR_CAT_SYSTEM) {
-      systemSettings.push_back(setting);
-    }
-    // Web-only categories (KOReader Sync, OPDS Browser) are skipped for device UI
-  }
+struct RowDef {
+  StrId label;
+  RowKind kind;
+  uint8_t CrossPointSettings::* toggle;
+  SettingAction action;
+  const char* labelText = nullptr;
+};
 
-  // Append device-only ACTION items
-  controlsSettings.insert(controlsSettings.begin(),
-                          SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_BATTERY_STATUS, SettingAction::BatteryStatus));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));
-  if (!readerSettings.empty()) {
-    readerSettings.insert(readerSettings.begin() + 1,
-                          SettingInfo::Action(StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts));
-  } else {
-    readerSettings.push_back(SettingInfo::Action(StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts));
-  }
-  readerSettings.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar));
+constexpr RowDef kPower[] = {
+    {StrId::STR_TIME_TO_SLEEP, RowKind::Sleep, nullptr, SettingAction::None},
+    {StrId::STR_CONFIRM_SHUTDOWN, RowKind::Toggle, &CrossPointSettings::confirmShutdown, SettingAction::None},
+    {StrId::STR_RESUME_ON_BOOT, RowKind::Toggle, &CrossPointSettings::resumeReaderOnBoot, SettingAction::None},
+    {StrId::STR_BATTERY_STATUS, RowKind::Battery, nullptr, SettingAction::BatteryStatus},
+};
 
-  switch (selectedCategoryIndex) {
+constexpr RowDef kDisplay[] = {
+    {StrId::STR_HIDE_CLOCK, RowKind::Toggle, &CrossPointSettings::hideClock, SettingAction::None},
+    {StrId::STR_FLIP_UI, RowKind::Toggle, &CrossPointSettings::flipUi, SettingAction::None},
+    {StrId::STR_CUSTOMISE_STATUS_BAR, RowKind::Action, nullptr, SettingAction::CustomiseStatusBar},
+    {StrId::STR_LANGUAGE, RowKind::Language, nullptr, SettingAction::Language},
+};
+
+constexpr RowDef kLibrary[] = {
+    {StrId::STR_SHOW_HIDDEN_FILES, RowKind::Toggle, &CrossPointSettings::showHiddenFiles, SettingAction::None},
+    {StrId::STR_AUTO_REMOVE_FINISHED_BOOKS, RowKind::Toggle, &CrossPointSettings::autoRemoveFinishedRecentBooks,
+     SettingAction::None},
+    {StrId::STR_MOVE_FINISHED_TO_READ, RowKind::Toggle, &CrossPointSettings::moveFinishedToReadFolder,
+     SettingAction::None},
+};
+
+constexpr RowDef kNetwork[] = {
+    {StrId::STR_WIFI_NETWORKS, RowKind::Action, nullptr, SettingAction::Network},
+    {StrId::STR_FILE_TRANSFER, RowKind::Action, nullptr, SettingAction::FileTransfer},
+    {StrId::STR_KOREADER_SYNC, RowKind::Action, nullptr, SettingAction::KOReaderSync},
+    {StrId::STR_OPDS_SERVERS, RowKind::Action, nullptr, SettingAction::OPDSBrowser},
+};
+
+constexpr RowDef kSystem[] = {
+    {StrId::STR_CLOCK, RowKind::Clock, nullptr, SettingAction::Time, "Time"},
+    {StrId::STR_CLEAR_READING_CACHE, RowKind::Action, nullptr, SettingAction::ClearCache},
+    {StrId::STR_CHECK_UPDATES, RowKind::Action, nullptr, SettingAction::CheckForUpdates},
+    {StrId::STR_SD_FIRMWARE_UPDATE, RowKind::Action, nullptr, SettingAction::SdFirmwareUpdate},
+};
+
+const char* kRailLabels[kCategoryCount] = {"Power", "Display", "Library", "Network", "System"};
+
+struct RowList {
+  const RowDef* rows;
+  int count;
+};
+
+RowList rowsFor(const int category) {
+  switch (category) {
     case 0:
-      currentSettings = &displaySettings;
+      return {kPower, static_cast<int>(sizeof(kPower) / sizeof(kPower[0]))};
+    case 1:
+      return {kDisplay, static_cast<int>(sizeof(kDisplay) / sizeof(kDisplay[0]))};
+    case 2:
+      return {kLibrary, static_cast<int>(sizeof(kLibrary) / sizeof(kLibrary[0]))};
+    case 3:
+      return {kNetwork, static_cast<int>(sizeof(kNetwork) / sizeof(kNetwork[0]))};
+    default:
+      return {kSystem, static_cast<int>(sizeof(kSystem) / sizeof(kSystem[0]))};
+  }
+}
+
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+int cardHeight(const GfxRenderer& renderer) {
+  return kCardPadTop + renderer.getLineHeight(NOTOSANS_18_FONT_ID) + kTitlePillGap + kPillH + kCardPadBottom;
+}
+
+struct SettingsLayout {
+  Rect rail[kCategoryCount];
+  Rect cards[kMaxRows];
+  int dividerX;
+};
+
+SettingsLayout layoutSettings(const GfxRenderer& renderer, const int pageWidth) {
+  SettingsLayout layout;
+  const int top = StatusChrome::contentTop(renderer);
+  const int cardH = cardHeight(renderer);
+  const int stack = kMaxRows * cardH + (kMaxRows - 1) * kCardGap;
+  const int railSize = std::max(84, (stack - (kCategoryCount - 1) * kRailGap) / kCategoryCount);
+  for (int i = 0; i < kCategoryCount; ++i) {
+    layout.rail[i] =
+        Rect{StatusChrome::kSide, top + i * (railSize + kRailGap), railSize, railSize};
+  }
+  layout.dividerX = StatusChrome::kSide + railSize + 16;
+  const int cardX = layout.dividerX + 16;
+  const int cardW = std::max(40, pageWidth - StatusChrome::kSide - cardX);
+  for (int i = 0; i < kMaxRows; ++i) {
+    layout.cards[i] = Rect{cardX, top + i * (cardH + kCardGap), cardW, cardH};
+  }
+  return layout;
+}
+
+Rect settingsBackButton(const GfxRenderer& renderer) {
+  const int line = StatusChrome::statusLine(renderer);
+  const int height = line + 8;
+  const int y = StatusChrome::kStatusY + (line - height) / 2;
+  return StatusChrome::backButtonRect(renderer, StatusChrome::kSide, y);
+}
+
+void drawPowerIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  renderer.drawLine(cx + 3, cy - 12, cx - 6, cy + 1, 2, ink);
+  renderer.drawLine(cx - 6, cy + 1, cx + 2, cy + 1, 2, ink);
+  renderer.drawLine(cx + 2, cy + 1, cx - 4, cy + 12, 2, ink);
+}
+
+void drawDisplayIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  renderer.drawRoundedRect(cx - 11, cy - 11, 22, 22, 2, 11, ink);
+  renderer.drawLine(cx, cy - 7, cx, cy + 7, 2, ink);
+}
+
+void drawLibraryIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  renderer.drawRoundedRect(cx - 9, cy - 11, 18, 22, 2, 3, ink);
+  renderer.drawLine(cx - 3, cy - 11, cx - 3, cy + 10, 2, ink);
+}
+
+void drawNetworkIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  const int originY = cy + 8;
+  const Color dot = ink ? Color::Black : Color::White;
+  renderer.fillRoundedRect(cx - 2, originY - 3, 5, 5, 2, dot);
+  renderer.drawArc(8, cx, originY, -1, -1, 2, ink);
+  renderer.drawArc(8, cx, originY, 1, -1, 2, ink);
+  renderer.drawArc(14, cx, originY, -1, -1, 2, ink);
+  renderer.drawArc(14, cx, originY, 1, -1, 2, ink);
+}
+
+void drawSystemIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  renderer.drawRoundedRect(cx - 5, cy - 5, 10, 10, 2, 5, ink);
+  renderer.drawLine(cx, cy - 13, cx, cy - 7, 2, ink);
+  renderer.drawLine(cx, cy + 7, cx, cy + 13, 2, ink);
+  renderer.drawLine(cx - 13, cy, cx - 7, cy, 2, ink);
+  renderer.drawLine(cx + 7, cy, cx + 13, cy, 2, ink);
+  renderer.drawLine(cx - 9, cy - 9, cx - 5, cy - 5, 2, ink);
+  renderer.drawLine(cx + 5, cy - 5, cx + 9, cy - 9, 2, ink);
+  renderer.drawLine(cx - 9, cy + 9, cx - 5, cy + 5, 2, ink);
+  renderer.drawLine(cx + 5, cy + 5, cx + 9, cy + 9, 2, ink);
+}
+
+void drawRailIcon(GfxRenderer& renderer, const int category, const int cx, const int cy, const bool ink) {
+  switch (category) {
+    case 0:
+      drawPowerIcon(renderer, cx, cy, ink);
       break;
     case 1:
-      currentSettings = &readerSettings;
+      drawDisplayIcon(renderer, cx, cy, ink);
       break;
     case 2:
-      currentSettings = &controlsSettings;
+      drawLibraryIcon(renderer, cx, cy, ink);
       break;
     case 3:
+      drawNetworkIcon(renderer, cx, cy, ink);
+      break;
     default:
-      currentSettings = &systemSettings;
+      drawSystemIcon(renderer, cx, cy, ink);
       break;
   }
-  settingsCount = static_cast<int>(currentSettings->size());
+}
+
+std::string rowValue(const RowDef& row, const SettingInfo& sleepSetting) {
+  switch (row.kind) {
+    case RowKind::Toggle:
+      return SETTINGS.*(row.toggle) != 0 ? "On" : "Off";
+    case RowKind::Sleep:
+      return settingCurrentLabel(sleepSetting);
+    case RowKind::TimeZone: {
+      char name[TimeZoneCatalog::kMaxIdLength];
+      TimeZoneCatalog::formatDisplayName(SETTINGS.timeZoneId, name, sizeof(name));
+      return name;
+    }
+    case RowKind::Language:
+      return I18N.getLanguageName(I18N.getLanguage());
+    case RowKind::Clock: {
+      char buf[8];
+      if (halClock.formatTime(buf, sizeof(buf))) return buf;
+      return "Set";
+    }
+    case RowKind::Battery: {
+      const int percent = std::clamp(static_cast<int>(powerManager.getBatteryPercentage()), 0, 100);
+      const char* health = "Low";
+      if (percent >= 60) {
+        health = "Good";
+      } else if (percent >= 30) {
+        health = "Fair";
+      }
+      return std::to_string(percent) + "% · " + health;
+    }
+    case RowKind::Action:
+      return "";
+  }
+  return "";
+}
+
+void drawValuePill(GfxRenderer& renderer, const int x, const int y, const int maxWidth, const std::string& text,
+                   const bool filled) {
+  const std::string shown =
+      renderer.truncatedText(UI_12_FONT_ID, text.c_str(), std::max(24, maxWidth - 28), EpdFontFamily::BOLD);
+  const int textW = renderer.getTextWidth(UI_12_FONT_ID, shown.c_str(), EpdFontFamily::BOLD);
+  const int width = std::min(maxWidth, textW + 28);
+  if (filled) {
+    renderer.fillRoundedRect(x, y, width, kPillH, kPillH / 2, Color::Black);
+  } else {
+    renderer.fillRoundedRect(x, y, width, kPillH, kPillH / 2, Color::White);
+    renderer.drawRoundedRect(x, y, width, kPillH, 2, kPillH / 2, true);
+  }
+  const int textH = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawText(UI_12_FONT_ID, x + (width - textW) / 2, y + (kPillH - textH) / 2, shown.c_str(), !filled,
+                    EpdFontFamily::BOLD);
+}
+
+}  // namespace
+
+int SettingsActivity::rowCount() const { return rowsFor(categoryIndex).count; }
+
+void SettingsActivity::changeCategory(const int index) {
+  categoryIndex = (index % kCategoryCount + kCategoryCount) % kCategoryCount;
+  rowIndex = 0;
+  requestUpdate();
 }
 
 void SettingsActivity::onEnter() {
   Activity::onEnter();
-
-  // Reset selection to first category
-  selectedCategoryIndex = 0;
-  selectedSettingIndex = 1;
-
-  rebuildSettingsLists();
-
-  // Trigger first update
+  categoryIndex = 0;
+  rowIndex = 0;
+  brightnessOpen = false;
+  sleepSetting = SettingInfo{};
+  for (const auto& setting : getSettingsList()) {
+    if (setting.nameId == StrId::STR_TIME_TO_SLEEP) {
+      sleepSetting = setting;
+      break;
+    }
+  }
   requestUpdate();
 }
 
-void SettingsActivity::onExit() {
-  Activity::onExit();
+void SettingsActivity::onExit() { Activity::onExit(); }
 
-  UITheme::getInstance().reload();  // Re-apply theme in case it was changed
-}
-
-int SettingsActivity::listTop() const {
-  return 64 + 56 + 10;
-}
-
-int SettingsActivity::listBottom() const {
-  return renderer.getScreenHeight() - UITheme::getInstance().getMetrics().buttonHintsHeight - 8;
-}
-
-void SettingsActivity::openSettingPicker() {
-  const int index = selectedSettingIndex - 1;
-  if (currentSettings == nullptr || index < 0 || index >= settingsCount) return;
-  const auto& setting = (*currentSettings)[index];
-  if (!settingUsesChoiceList(setting)) return;
+void SettingsActivity::openSleepPicker() {
+  if (!settingUsesChoiceList(sleepSetting)) return;
   std::vector<std::string> labels;
   int current = 0;
-  settingChoiceList(setting, labels, current);
-  picker_.open(settingLabel(setting), std::move(labels), current);
-}
-
-void SettingsActivity::finishSettingChange(const SettingInfo& setting) {
-  if (setting.valuePtr == &CrossPointSettings::backlightLevel) {
-    Board::setBacklightLevel(SETTINGS.backlightLevel);
-  } else if (setting.valuePtr == &CrossPointSettings::flipUi) {
-    display.setFlipOutput(SETTINGS.flipUi != 0);
-  }
-  if (setting.key != nullptr &&
-      (strcmp(setting.key, "fontFamily") == 0 || strcmp(setting.key, "systemFontFamily") == 0)) {
-    ensureSdFontLoaded();
-  }
-  SETTINGS.saveToFile();
+  settingChoiceList(sleepSetting, labels, current);
+  picker_.open(settingLabel(sleepSetting), std::move(labels), current);
 }
 
 void SettingsActivity::applyPickerChoice(const int index) {
-  const int settingIndex = selectedSettingIndex - 1;
-  if (currentSettings == nullptr || settingIndex < 0 || settingIndex >= settingsCount) {
-    picker_.close();
-    return;
-  }
-  auto& setting = (*currentSettings)[settingIndex];
-  if (applySettingChoice(setting, index)) {
-    finishSettingChange(setting);
+  if (applySettingChoice(sleepSetting, index)) {
+    SETTINGS.saveToFile();
   }
   picker_.close();
 }
 
+void SettingsActivity::activateRow() {
+  const RowList list = rowsFor(categoryIndex);
+  if (rowIndex < 0 || rowIndex >= list.count) return;
+  const RowDef& row = list.rows[rowIndex];
+
+  if (row.kind == RowKind::Toggle && row.toggle != nullptr) {
+    SETTINGS.*(row.toggle) = SETTINGS.*(row.toggle) ? 0 : 1;
+    if (row.toggle == &CrossPointSettings::flipUi) {
+      display.setFlipOutput(SETTINGS.flipUi != 0);
+    }
+    SETTINGS.saveToFile();
+    requestUpdate();
+    return;
+  }
+  if (row.kind == RowKind::Sleep) {
+    openSleepPicker();
+    requestUpdate();
+    return;
+  }
+
+  auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
+  if (row.kind == RowKind::TimeZone) {
+    startActivityForResult(std::make_unique<TimeZoneSelectActivity>(renderer, mappedInput), resultHandler);
+    return;
+  }
+  if (row.kind == RowKind::Language) {
+    startActivityForResult(std::make_unique<LanguageSelectActivity>(renderer, mappedInput), resultHandler);
+    return;
+  }
+  if (row.kind == RowKind::Clock) {
+    startActivityForResult(std::make_unique<TimeSettingsActivity>(renderer, mappedInput), resultHandler);
+    return;
+  }
+
+  switch (row.action) {
+    case SettingAction::Network:
+      startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, false), resultHandler);
+      break;
+    case SettingAction::FileTransfer:
+      activityManager.goToFileTransfer();
+      break;
+    case SettingAction::KOReaderSync:
+      startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::OPDSBrowser:
+      startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::BatteryStatus:
+      startActivityForResult(std::make_unique<BatteryStatusActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::ClearCache:
+      startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::CheckForUpdates:
+      startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::SdFirmwareUpdate:
+      startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::CustomiseStatusBar:
+      startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
+      break;
+    case SettingAction::Time:
+    case SettingAction::Language:
+    case SettingAction::None:
+    case SettingAction::RemapFrontButtons:
+    case SettingAction::DownloadFonts:
+      break;
+  }
+}
+
 void SettingsActivity::loop() {
+  if (brightnessOpen) {
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right},
+                                         [this] { StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1); requestUpdate(); });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left},
+                                         [this] { StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1); requestUpdate(); });
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      brightnessOpen = false;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+    }
+    return;
+  }
+
   if (picker_.isOpen()) {
     buttonNavigator.onNext([this] {
       picker_.move(1);
@@ -174,145 +406,48 @@ void SettingsActivity::loop() {
     return;
   }
 
-  bool hasChangedCategory = false;
-
-  // Handle actions with early return
-  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-    if (selectedSettingIndex == 0) {
-      selectedCategoryIndex = (selectedCategoryIndex < categoryCount - 1) ? (selectedCategoryIndex + 1) : 0;
-      hasChangedCategory = true;
-      requestUpdate();
-    } else {
-      toggleCurrentSetting();
-      requestUpdate();
-      return;
-    }
-  }
-
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    if (selectedSettingIndex > 0) {
-      selectedSettingIndex = 0;
-      requestUpdate();
-    } else {
-      SETTINGS.saveToFile();
-      onGoHome();
-    }
-    return;
-  }
-
-  // Handle navigation
-  buttonNavigator.onNextRelease([this] {
-    selectedSettingIndex = ButtonNavigator::nextIndex(selectedSettingIndex, settingsCount + 1);
+  const int count = rowCount();
+  buttonNavigator.onNext([this, count] {
+    rowIndex = ButtonNavigator::nextIndex(rowIndex, count);
+    requestUpdate();
+  });
+  buttonNavigator.onPrevious([this, count] {
+    rowIndex = ButtonNavigator::previousIndex(rowIndex, count);
     requestUpdate();
   });
 
-  buttonNavigator.onPreviousRelease([this] {
-    selectedSettingIndex = ButtonNavigator::previousIndex(selectedSettingIndex, settingsCount + 1);
-    requestUpdate();
-  });
-
-  buttonNavigator.onNextContinuous([this, &hasChangedCategory] {
-    hasChangedCategory = true;
-    selectedCategoryIndex = ButtonNavigator::nextIndex(selectedCategoryIndex, categoryCount);
-    requestUpdate();
-  });
-
-  buttonNavigator.onPreviousContinuous([this, &hasChangedCategory] {
-    hasChangedCategory = true;
-    selectedCategoryIndex = ButtonNavigator::previousIndex(selectedCategoryIndex, categoryCount);
-    requestUpdate();
-  });
-
-  if (hasChangedCategory) {
-    selectedSettingIndex = (selectedSettingIndex == 0) ? 0 : 1;
-    switch (selectedCategoryIndex) {
-      case 0:
-        currentSettings = &displaySettings;
-        break;
-      case 1:
-        currentSettings = &readerSettings;
-        break;
-      case 2:
-        currentSettings = &controlsSettings;
-        break;
-      case 3:
-        currentSettings = &systemSettings;
-        break;
-    }
-    settingsCount = static_cast<int>(currentSettings->size());
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    activateRow();
+  } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    SETTINGS.saveToFile();
+    onGoHome();
   }
 }
 
-void SettingsActivity::toggleCurrentSetting() {
-  int selectedSetting = selectedSettingIndex - 1;
-  if (selectedSetting < 0 || selectedSetting >= settingsCount) {
-    return;
-  }
-
-  const auto& setting = (*currentSettings)[selectedSetting];
-
-  if (settingUsesChoiceList(setting)) {
-    openSettingPicker();
-    return;
-  }
-  if (setting.type == SettingType::TIMEZONE) {
-    startActivityForResult(std::make_unique<TimeZoneSelectActivity>(renderer, mappedInput),
-                           [this](const ActivityResult&) { SETTINGS.saveToFile(); });
-    return;
-  } else if (setting.type == SettingType::ACTION) {
-    auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
-
-    switch (setting.action) {
-      case SettingAction::RemapFrontButtons:
-        startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::CustomiseStatusBar:
-        startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::KOReaderSync:
-        startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::OPDSBrowser:
-        startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::Network:
-        startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, false), resultHandler);
-        break;
-      case SettingAction::BatteryStatus:
-        startActivityForResult(std::make_unique<BatteryStatusActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::ClearCache:
-        startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::CheckForUpdates:
-        startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::SdFirmwareUpdate:
-        startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::DownloadFonts:
-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
-                               [this](const ActivityResult&) {
-                                 SETTINGS.saveToFile();
-                                 rebuildSettingsLists();
-                               });
-        break;
-      case SettingAction::Language:
-        startActivityForResult(std::make_unique<LanguageSelectActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::None:
-        // Do nothing
-        break;
+bool SettingsActivity::onTouchTap(const int16_t x, const int16_t y) {
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
+    if (containsPoint(modal.slider, x, y)) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
+      requestUpdate();
+      return true;
     }
-    return;  // Results will be handled in the result handler, so we can return early here
+    if (containsPoint(modal.toggle, x, y)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+      return true;
+    }
+    if (!containsPoint(modal.card, x, y)) {
+      brightnessOpen = false;
+      requestUpdate();
+    }
+    return true;
   }
-}
 
-bool SettingsActivity::onTouchTap(int16_t x, int16_t y) {
-  const auto pageWidth = renderer.getScreenWidth();
-  const int hintHeight = UITheme::getInstance().getMetrics().buttonHintsHeight;
   if (picker_.isOpen()) {
-    const int hit = picker_.tap(renderer, x, y, hintHeight + 8);
+    const int hit = picker_.tap(renderer, x, y, 8);
     if (hit == -2) {
       picker_.close();
     } else if (hit == -3) {
@@ -326,100 +461,100 @@ bool SettingsActivity::onTouchTap(int16_t x, int16_t y) {
     return true;
   }
 
-  constexpr int tabTop = 64;
-  constexpr int tabHeight = 56;
-  if (y >= tabTop && y < tabTop + tabHeight) {
-    const int tappedCategory = std::clamp((x * categoryCount) / std::max(1, pageWidth), 0, categoryCount - 1);
-    selectedCategoryIndex = tappedCategory;
-    switch (selectedCategoryIndex) {
-      case 0:
-        currentSettings = &displaySettings;
-        break;
-      case 1:
-        currentSettings = &readerSettings;
-        break;
-      case 2:
-        currentSettings = &controlsSettings;
-        break;
-      default:
-        currentSettings = &systemSettings;
-        break;
-    }
-    settingsCount = static_cast<int>(currentSettings->size());
-    selectedSettingIndex = 1;
+  if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {
+    brightnessOpen = true;
     requestUpdate();
     return true;
   }
 
-  const int listIndex = std::max(0, selectedSettingIndex - 1);
-  const BigPage page = layoutBigPage(listTop(), listBottom(), settingsCount, listIndex);
-  const PagerHit pager = pagerHitTest(renderer, page, x, y);
-  if (pager == PagerHit::Up || pager == PagerHit::Down) {
-    selectedSettingIndex = shiftBigPage(listIndex, settingsCount, pager == PagerHit::Up ? -1 : 1) + 1;
-    requestUpdate();
+  if (containsPoint(settingsBackButton(renderer), x, y)) {
+    SETTINGS.saveToFile();
+    onGoHome();
     return true;
   }
-  const int hit = bigButtonHit(renderer, page, x, y);
-  if (hit < 0) return true;
-  selectedSettingIndex = hit + 1;
-  toggleCurrentSetting();
-  requestUpdate();
-  return true;
+
+  const SettingsLayout layout = layoutSettings(renderer, pageWidth);
+  for (int i = 0; i < kCategoryCount; ++i) {
+    if (!containsPoint(layout.rail[i], x, y)) continue;
+    changeCategory(i);
+    return true;
+  }
+
+  const int count = rowCount();
+  for (int i = 0; i < count; ++i) {
+    if (!containsPoint(layout.cards[i], x, y)) continue;
+    rowIndex = i;
+    activateRow();
+    return true;
+  }
+  return false;
 }
 
 void SettingsActivity::render(RenderLock&&) {
-  const int hintHeight = UITheme::getInstance().getMetrics().buttonHintsHeight;
   if (picker_.isOpen()) {
-    picker_.draw(renderer, hintHeight + 8);
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-    renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
+    picker_.draw(renderer, 8);
+    renderer.displayBuffer();
     return;
   }
 
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  const SettingsLayout layout = layoutSettings(renderer, pageWidth);
+  const RowList list = rowsFor(categoryIndex);
+
   renderer.clearScreen();
-  const auto pageWidth = renderer.getScreenWidth();
+  StatusChrome::drawBackButton(renderer, settingsBackButton(renderer));
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
+  renderer.drawLine(layout.dividerX, StatusChrome::ruleY(renderer), layout.dividerX, pageHeight, 2, true);
 
-  const std::string heading = tr(STR_SETTINGS_TITLE);
-  renderer.drawText(NOTOSANS_18_FONT_ID, 16, 16, heading.c_str(), true, EpdFontFamily::BOLD);
-
-  constexpr int tabTop = 64;
-  constexpr int tabHeight = 52;
-  const int tabWidth = pageWidth / categoryCount;
-  for (int i = 0; i < categoryCount; ++i) {
-    const bool active = i == selectedCategoryIndex;
-    const int tabX = i * tabWidth;
-    if (active) {
-      renderer.fillRect(tabX + 8, tabTop + tabHeight - 4, tabWidth - 16, 4, true);
+  for (int i = 0; i < kCategoryCount; ++i) {
+    const Rect& button = layout.rail[i];
+    const bool selected = i == categoryIndex;
+    StatusChrome::drawBlockShadow(renderer, button.x, button.y, button.width, button.height, kCorner);
+    if (selected) {
+      renderer.fillRoundedRect(button.x, button.y, button.width, button.height, kCorner, Color::Black);
+    } else {
+      renderer.fillRoundedRect(button.x, button.y, button.width, button.height, kCorner, Color::White);
+      renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 2, kCorner, true);
     }
-    const char* label = I18N.get(categoryNames[i]);
-    const std::string shown = renderer.truncatedText(NOTOSANS_14_FONT_ID, label, tabWidth - 12, EpdFontFamily::BOLD);
-    const int textWidth = renderer.getTextWidth(NOTOSANS_14_FONT_ID, shown.c_str(), EpdFontFamily::BOLD);
-    renderer.drawText(NOTOSANS_14_FONT_ID, tabX + (tabWidth - textWidth) / 2, tabTop + 8, shown.c_str(), true,
-                      EpdFontFamily::BOLD);
+    drawRailIcon(renderer, i, button.x + button.width / 2, button.y + button.height / 2 - 12, !selected);
+    int labelFont = UI_12_FONT_ID;
+    if (renderer.getTextWidth(labelFont, kRailLabels[i], EpdFontFamily::BOLD) > button.width - 12) {
+      labelFont = UI_10_FONT_ID;
+    }
+    const int labelW = renderer.getTextWidth(labelFont, kRailLabels[i], EpdFontFamily::BOLD);
+    const int labelH = renderer.getLineHeight(labelFont);
+    renderer.drawText(labelFont, button.x + (button.width - labelW) / 2, button.y + button.height - 12 - labelH,
+                      kRailLabels[i], !selected, EpdFontFamily::BOLD);
   }
 
-  const auto& settings = *currentSettings;
-  const int listIndex = std::max(0, selectedSettingIndex - 1);
-  const BigPage page = layoutBigPage(listTop(), listBottom(), settingsCount, listIndex);
-  for (int row = 0; row < page.pageItems; ++row) {
-    const int index = page.pageStart + row;
-    const auto& setting = settings[index];
-    std::string value = settingCurrentLabel(setting);
-    if (value.empty() && setting.type == SettingType::TIMEZONE) {
-      char name[TimeZoneCatalog::kMaxIdLength];
-      TimeZoneCatalog::formatDisplayName(SETTINGS.timeZoneId, name, sizeof(name));
-      value = name;
-    }
-    const bool selected = selectedSettingIndex == index + 1;
-    drawBigButton(renderer, bigButtonRect(page, pageWidth, row), settingLabel(setting), value, selected);
-  }
-  drawPager(renderer, page);
+  for (int i = 0; i < list.count && i < kMaxRows; ++i) {
+    const Rect& card = layout.cards[i];
+    const RowDef& row = list.rows[i];
+    const bool focused = i == rowIndex;
+    StatusChrome::drawBlockShadow(renderer, card.x, card.y, card.width, card.height, kCorner);
+    renderer.fillRoundedRect(card.x, card.y, card.width, card.height, kCorner, Color::White);
+    renderer.drawRoundedRect(card.x, card.y, card.width, card.height, focused ? 3 : 2, kCorner, true);
 
-  const auto confirmLabel = (selectedSettingIndex == 0)
-                                ? I18N.get(categoryNames[(selectedCategoryIndex + 1) % categoryCount])
-                                : tr(STR_SELECT);
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
+    const std::string value = rowValue(row, sleepSetting);
+    const char* title = row.labelText != nullptr ? row.labelText : I18N.get(row.label);
+    const std::string shown =
+        renderer.truncatedText(NOTOSANS_18_FONT_ID, title, card.width - 36, EpdFontFamily::BOLD);
+    const int titleH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
+    if (value.empty()) {
+      renderer.drawText(NOTOSANS_18_FONT_ID, card.x + 18, card.y + (card.height - titleH) / 2, shown.c_str(), true,
+                        EpdFontFamily::BOLD);
+    } else {
+      renderer.drawText(NOTOSANS_18_FONT_ID, card.x + 18, card.y + kCardPadTop, shown.c_str(), true,
+                        EpdFontFamily::BOLD);
+      drawValuePill(renderer, card.x + 18, card.y + kCardPadTop + titleH + kTitlePillGap, card.width - 36, value,
+                    row.kind == RowKind::Toggle && SETTINGS.*(row.toggle) != 0);
+    }
+  }
+
+  if (brightnessOpen) {
+    StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, pageHeight));
+  }
+  renderer.displayBuffer();
 }

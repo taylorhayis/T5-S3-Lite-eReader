@@ -417,25 +417,23 @@ void HalDisplay::drawImage(const uint8_t* imageData, uint16_t x, uint16_t y, uin
 
 void HalDisplay::drawImageTransparent(const uint8_t* imageData, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                                       bool fromProgmem) const {
-  if (!frameBuffer || !imageData || x >= DISPLAY_WIDTH || y >= DISPLAY_HEIGHT) {
+  if (!frameBuffer || !imageData || w == 0 || h == 0 || x >= DISPLAY_WIDTH || y >= DISPLAY_HEIGHT) {
     return;
   }
 
   const uint16_t imageWidthBytes = w / 8;
-  const uint16_t destByteX = x / 8;
-  for (uint16_t row = 0; row < h; row++) {
-    const uint16_t destY = y + row;
-    if (destY >= DISPLAY_HEIGHT) {
-      break;
-    }
-    const uint32_t destOffset = static_cast<uint32_t>(destY) * DISPLAY_WIDTH_BYTES + destByteX;
+  if (imageWidthBytes == 0) return;
+  for (uint16_t row = 0; row < h; ++row) {
+    const uint16_t destY = static_cast<uint16_t>(y + row);
+    if (destY >= DISPLAY_HEIGHT) break;
     const uint32_t srcOffset = static_cast<uint32_t>(row) * imageWidthBytes;
-    for (uint16_t col = 0; col < imageWidthBytes; col++) {
-      if ((destByteX + col) >= DISPLAY_WIDTH_BYTES) {
-        break;
-      }
-      const uint8_t srcByte = fromProgmem ? pgm_read_byte(&imageData[srcOffset + col]) : imageData[srcOffset + col];
-      frameBuffer[destOffset + col] &= srcByte;
+    for (uint16_t col = 0; col < w; ++col) {
+      const uint16_t destX = static_cast<uint16_t>(x + col);
+      if (destX >= DISPLAY_WIDTH) break;
+      const uint8_t srcByte = fromProgmem ? pgm_read_byte(&imageData[srcOffset + col / 8]) : imageData[srcOffset + col / 8];
+      if ((srcByte & static_cast<uint8_t>(0x80 >> (col & 7))) != 0) continue;
+      const uint32_t destIndex = static_cast<uint32_t>(destY) * DISPLAY_WIDTH_BYTES + destX / 8;
+      frameBuffer[destIndex] &= static_cast<uint8_t>(~(0x80 >> (destX & 7)));
     }
   }
 }

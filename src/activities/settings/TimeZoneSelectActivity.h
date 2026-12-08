@@ -29,6 +29,7 @@ class TimeZoneSelectActivity final : public Activity {
   const char* regionTitle(TimeZoneRegion region) const;
 
   ButtonNavigator buttonNavigator;
+  bool brightnessOpen = false;
   Mode mode_ = Mode::Region;
   TimeZoneRegion region_ = TimeZoneRegion::UTC;
   uint16_t regionCityIndices_[TimeZoneCatalog::kMaxCitiesPerRegion] = {};

@@ -66,7 +66,9 @@ inline void settingChoiceList(const SettingInfo& setting, std::vector<std::strin
       }
     }
     if (!labels.empty()) {
-      const int currentValue = SETTINGS.*(setting.valuePtr);
+      const int currentValue = setting.valuePtr == &CrossPointSettings::backlightLevel
+                                   ? SETTINGS.appliedBacklightLevel()
+                                   : SETTINGS.*(setting.valuePtr);
       current = std::clamp((currentValue - minValue) / step, 0, static_cast<int>(labels.size()) - 1);
     }
   }
@@ -103,6 +105,14 @@ inline bool applySettingChoice(const SettingInfo& setting, const int index) {
   if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr && setting.valueRange.step > 0) {
     const int value = setting.valueRange.min + index * setting.valueRange.step;
     if (value > setting.valueRange.max) return false;
+    if (setting.valuePtr == &CrossPointSettings::backlightLevel) {
+      if (value == 0) {
+        SETTINGS.setBacklightEnabled(false);
+      } else {
+        SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(value));
+      }
+      return true;
+    }
     SETTINGS.*(setting.valuePtr) = static_cast<uint8_t>(value);
     return true;
   }

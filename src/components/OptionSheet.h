@@ -128,6 +128,10 @@ inline void drawPager(const GfxRenderer& renderer, const BigPage& page) {
 class OptionSheet {
  public:
   bool isOpen() const { return open_; }
+  const std::string& title() const { return title_; }
+  int count() const { return static_cast<int>(choices_.size()); }
+  const std::string& choice(const int index) const { return choices_[static_cast<size_t>(index)]; }
+  int cursor() const { return cursor_; }
 
   void open(std::string title, std::vector<std::string> choices, const int current) {
     title_ = std::move(title);

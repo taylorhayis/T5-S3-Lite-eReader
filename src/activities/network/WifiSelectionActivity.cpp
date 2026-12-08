@@ -1,18 +1,61 @@
 #include "WifiSelectionActivity.h"
 
+#include <Board.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <WiFi.h>
 
+#include <algorithm>
 #include <map>
 
-#include "MappedInputManager.h"
 #include "ClockSync.h"
+#include "CrossPointSettings.h"
+#include "MappedInputManager.h"
 #include "WifiCredentialStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/StatusChrome.h"
 #include "components/UITheme.h"
+#include "components/icons/wifi.h"
 #include "fontIds.h"
+
+namespace {
+constexpr int kGap = 12;
+constexpr int kRadius = 16;
+
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+int cardHeight(const GfxRenderer& renderer) {
+  return 16 + renderer.getLineHeight(UI_12_FONT_ID) + 4 + renderer.getLineHeight(UI_10_FONT_ID) + 16;
+}
+
+int listTop(const GfxRenderer& renderer) {
+  return StatusChrome::contentTop(renderer) + renderer.getLineHeight(UI_12_FONT_ID) + 4 +
+         renderer.getLineHeight(UI_10_FONT_ID) + 16;
+}
+
+int cardSlots(const GfxRenderer& renderer) {
+  const int height = cardHeight(renderer);
+  const int available = renderer.getScreenHeight() - listTop(renderer) - StatusChrome::kSide - StatusChrome::kBlockShadow;
+  const int stride = height + kGap;
+  return std::max(1, (available + kGap) / std::max(1, stride));
+}
+
+Rect cardRect(const GfxRenderer& renderer, const int row) {
+  const int height = cardHeight(renderer);
+  return Rect{StatusChrome::kSide, listTop(renderer) + row * (height + kGap),
+              renderer.getScreenWidth() - StatusChrome::kSide * 2, height};
+}
+
+const char* signalWord(const int rssi) {
+  if (rssi >= -50) return "Excellent";
+  if (rssi >= -60) return "Good";
+  if (rssi >= -70) return "Fair";
+  return "Weak";
+}
+}  // namespace
 
 void WifiSelectionActivity::onEnter() {
   Activity::onEnter();
@@ -352,6 +395,25 @@ void WifiSelectionActivity::loop() {
     return;
   }
 
+  if (brightnessOpen) {
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1);
+      requestUpdate();
+    });
+    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1);
+      requestUpdate();
+    });
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      brightnessOpen = false;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+    }
+    return;
+  }
+
   // Handle save prompt state
   if (state == WifiSelectionState::SAVE_PROMPT) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
@@ -492,37 +554,70 @@ void WifiSelectionActivity::loop() {
 }
 
 bool WifiSelectionActivity::onTouchTap(int16_t x, int16_t y) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
-  if (state == WifiSelectionState::NETWORK_LIST) {
-    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing;
-    const int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing * 2;
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
+    if (containsPoint(modal.slider, x, y)) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
+      requestUpdate();
+      return true;
+    }
+    if (containsPoint(modal.toggle, x, y)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+      return true;
+    }
+    if (!containsPoint(modal.card, x, y)) {
+      brightnessOpen = false;
+      requestUpdate();
+    }
+    return true;
+  }
 
-    if (networks.empty()) {
-      if (y >= contentTop && y < contentTop + contentHeight) {
-        startWifiScan();
-        return true;
+  if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {
+    brightnessOpen = true;
+    requestUpdate();
+    return true;
+  }
+  if (containsPoint(StatusChrome::statusBackButton(renderer), x, y)) {
+    if (state == WifiSelectionState::SAVE_PROMPT || state == WifiSelectionState::CONNECTED) {
+      onComplete(true);
+    } else if (state == WifiSelectionState::FORGET_PROMPT) {
+      startWifiScan();
+    } else if (state == WifiSelectionState::CONNECTION_FAILED) {
+      if (autoConnecting || usedSavedPassword) {
+        autoConnecting = false;
+        state = WifiSelectionState::FORGET_PROMPT;
+        forgetPromptSelection = 0;
+        requestUpdate();
+      } else {
+        state = WifiSelectionState::NETWORK_LIST;
+        requestUpdate();
       }
-      return false;
+    } else if (state == WifiSelectionState::NETWORK_LIST) {
+      onComplete(false);
+    }
+    return true;
+  }
+
+  if (state == WifiSelectionState::NETWORK_LIST) {
+    if (networks.empty()) {
+      startWifiScan();
+      return true;
     }
 
-    const int rowHeight = metrics.listRowHeight;
-    if (rowHeight <= 0 || y < contentTop || y >= contentTop + contentHeight) {
-      return false;
-    }
-
-    const int pageItems = std::max(1, contentHeight / rowHeight);
-    const int row = (y - contentTop) / rowHeight;
+    const int pageItems = cardSlots(renderer);
     const int pageStartIndex = (static_cast<int>(selectedNetworkIndex) / pageItems) * pageItems;
-    const int touchedIndex = pageStartIndex + row;
-    if (row < 0 || row >= pageItems || touchedIndex < 0 || touchedIndex >= static_cast<int>(networks.size())) {
-      return false;
+    for (int row = 0; row < pageItems; ++row) {
+      const int touchedIndex = pageStartIndex + row;
+      if (touchedIndex < 0 || touchedIndex >= static_cast<int>(networks.size())) break;
+      if (!containsPoint(cardRect(renderer, row), x, y)) continue;
+      selectedNetworkIndex = static_cast<size_t>(touchedIndex);
+      selectNetwork(touchedIndex);
+      return true;
     }
-
-    selectedNetworkIndex = static_cast<size_t>(touchedIndex);
-    selectNetwork(touchedIndex);
     return true;
   }
 
@@ -632,17 +727,24 @@ void WifiSelectionActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
 
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-
-  // Draw header
-  char countStr[32];
+  StatusChrome::drawBackButton(renderer, StatusChrome::statusBackButton(renderer));
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
+  renderer.drawText(UI_12_FONT_ID, StatusChrome::kSide, StatusChrome::contentTop(renderer), tr(STR_WIFI_NETWORKS), true,
+                    EpdFontFamily::BOLD);
+  char countStr[48];
   snprintf(countStr, sizeof(countStr), tr(STR_NETWORKS_FOUND), networks.size());
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_WIFI_NETWORKS),
-                 countStr);
-  GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                    cachedMacAddress.c_str());
+  const int pages = networks.empty() ? 1 : (static_cast<int>(networks.size()) + cardSlots(renderer) - 1) / cardSlots(renderer);
+  const int page = networks.empty() ? 1 : static_cast<int>(selectedNetworkIndex) / cardSlots(renderer) + 1;
+  std::string subtitle = countStr;
+  if (state == WifiSelectionState::NETWORK_LIST && pages > 1) {
+    subtitle += "  " + std::to_string(page) + " / " + std::to_string(pages);
+  }
+  const std::string subtitleShown =
+      renderer.truncatedText(UI_10_FONT_ID, subtitle.c_str(), pageWidth - StatusChrome::kSide * 2);
+  renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide,
+                    StatusChrome::contentTop(renderer) + renderer.getLineHeight(UI_12_FONT_ID) + 4, subtitleShown.c_str());
 
   switch (state) {
     case WifiSelectionState::AUTO_CONNECTING:
@@ -669,44 +771,49 @@ void WifiSelectionActivity::render(RenderLock&&) {
     case WifiSelectionState::FORGET_PROMPT:
       renderForgetPrompt();
       break;
+    case WifiSelectionState::PASSWORD_ENTRY:
+      break;
   }
 
-  renderer.displayBuffer(HalDisplay::BALANCED_REFRESH);
+  if (brightnessOpen) {
+    StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
+  }
+  renderer.displayBuffer();
 }
 
 void WifiSelectionActivity::renderNetworkList() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
-
   if (networks.empty()) {
-    // No networks found or scan failed
-    const auto height = renderer.getLineHeight(UI_10_FONT_ID);
-    const auto top = (pageHeight - height) / 2;
-    renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NO_NETWORKS));
-    renderer.drawCenteredText(SMALL_FONT_ID, top + height + 10, tr(STR_PRESS_OK_SCAN));
-  } else {
-    int contentTop = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing;
-    int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing * 2;
-    GUI.drawList(
-        renderer, Rect{0, contentTop, pageWidth, contentHeight}, static_cast<int>(networks.size()),
-        selectedNetworkIndex, [this](int index) { return networks[index].ssid; }, nullptr, nullptr,
-        [this](int index) {
-          auto network = networks[index];
-          return std::string(network.hasSavedPassword ? "+ " : "") + (network.isEncrypted ? "* " : "") +
-                 getSignalStrengthIndicator(network.rssi);
-        });
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, listTop(renderer), tr(STR_NO_NETWORKS));
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, listTop(renderer) + renderer.getLineHeight(UI_10_FONT_ID) + 8,
+                      tr(STR_PRESS_OK_SCAN));
+    return;
   }
 
-  GUI.drawHelpText(renderer,
-                   Rect{0, pageHeight - metrics.buttonHintsHeight - metrics.contentSidePadding - 15, pageWidth, 20},
-                   tr(STR_NETWORK_LEGEND));
-
-  const bool hasSavedPassword = !networks.empty() && networks[selectedNetworkIndex].hasSavedPassword;
-  const char* forgetLabel = hasSavedPassword ? tr(STR_FORGET_BUTTON) : "";
-
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_CONNECT), forgetLabel, tr(STR_RETRY));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const int pageItems = cardSlots(renderer);
+  const int pageStart = (static_cast<int>(selectedNetworkIndex) / pageItems) * pageItems;
+  const int pageEnd = std::min(pageStart + pageItems, static_cast<int>(networks.size()));
+  for (int index = pageStart; index < pageEnd; ++index) {
+    const WifiNetworkInfo& network = networks[static_cast<size_t>(index)];
+    const Rect card = cardRect(renderer, index - pageStart);
+    const bool focused = static_cast<size_t>(index) == selectedNetworkIndex;
+    StatusChrome::drawBlockShadow(renderer, card.x, card.y, card.width, card.height, kRadius);
+    renderer.fillRoundedRect(card.x, card.y, card.width, card.height, kRadius, Color::White);
+    renderer.drawRoundedRect(card.x, card.y, card.width, card.height, focused ? 3 : 2, kRadius, true);
+    renderer.drawIcon(WifiIcon, card.x + 16, card.y + (card.height - 32) / 2, 32, 32);
+    const int textX = card.x + 16 + 32 + 12;
+    const int textW = std::max(24, card.x + card.width - 16 - textX);
+    const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
+    const int blockH = titleH + 4 + renderer.getLineHeight(UI_10_FONT_ID);
+    int textY = card.y + (card.height - blockH) / 2;
+    const std::string name = renderer.truncatedText(UI_12_FONT_ID, network.ssid.c_str(), textW, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, textX, textY, name.c_str(), true, EpdFontFamily::BOLD);
+    std::string detail = network.isEncrypted ? "Secured" : "Open";
+    if (network.hasSavedPassword) detail = std::string("Saved · ") + detail;
+    detail += std::string(" · ") + signalWord(network.rssi);
+    textY += titleH + 4;
+    const std::string shown = renderer.truncatedText(UI_10_FONT_ID, detail.c_str(), textW);
+    renderer.drawText(UI_10_FONT_ID, textX, textY, shown.c_str());
+  }
 }
 
 void WifiSelectionActivity::renderConnecting() const {
