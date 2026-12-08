@@ -573,6 +573,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       requestUpdate();
       break;
     }
+    case EpubReaderMenuActivity::MenuAction::BACKLIGHT:
+      break;
     case EpubReaderMenuActivity::MenuAction::SYNC: {
       launchKOReaderSync();
       break;
@@ -632,8 +634,18 @@ void EpubReaderActivity::openReaderMenu() {
                          [this](const ActivityResult& result) {
                            // Always apply orientation change even if the menu was cancelled
                            const auto& menu = std::get<MenuResult>(result.data);
+                           const bool orientationChanged = SETTINGS.orientation != menu.orientation;
                            applyOrientation(menu.orientation);
                            toggleAutoPageTurn(menu.pageTurnOption);
+                           if (menu.readerSettingsChanged && !orientationChanged) {
+                             RenderLock lock(*this);
+                             if (section) {
+                               cachedSpineIndex = currentSpineIndex;
+                               cachedChapterTotalPageCount = section->pageCount;
+                               nextPageNumber = section->currentPage;
+                             }
+                             section.reset();
+                           }
                            if (!result.isCancelled) {
                              onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
                            }

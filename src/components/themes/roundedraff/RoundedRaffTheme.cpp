@@ -12,6 +12,7 @@
 
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "network/WifiRadio.h"
 #include "components/icons/cover.h"
 #include "fontIds.h"
 
@@ -102,10 +103,11 @@ void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const 
                                   const char* leadingLabel) const {
   (void)subtitle;
   (void)subtitleRole;
+  const int sidePadding = RoundedRaffMetrics::values.contentSidePadding;
   if (title == nullptr && (leadingLabel == nullptr || leadingLabel[0] == '\0')) {
+    drawWifiOnMark(renderer, rect.x + rect.width - sidePadding, rect.y + 14);
     return;
   }
-  const int sidePadding = RoundedRaffMetrics::values.contentSidePadding;
   const int titleX = rect.x + sidePadding;
   const int titleY = rect.y + 14;
 
@@ -129,6 +131,9 @@ void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const 
   if (leadingLabel != nullptr && leadingLabel[0] != '\0') {
     renderer.drawText(SMALL_FONT_ID, titleX, rect.y + 2, leadingLabel);
   }
+
+  const int wifiMarkWidth = drawWifiOnMark(renderer, batteryGroupLeftX - 8, titleY);
+  batteryGroupLeftX -= wifiMarkWidth;
 
   if (title != nullptr) {
     const int maxTextWidth = std::max(0, batteryGroupLeftX - 20 - titleX);
@@ -181,10 +186,12 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
   const int tileHeight = rect.height;
   const int tileY = rect.y;
   const bool hasContinueReading = !recentBooks.empty();
+  const bool bookSelected = hasContinueReading && selectorIndex == 0;
   if (coverWidth == 0) {
     coverWidth = RoundedRaffMetrics::values.homeCoverHeight * 0.6;
   }
-  const int imgY = tileY + (tileHeight - RoundedRaffMetrics::values.homeCoverHeight) / 2;
+  const int imageTopPad = 8;
+  const int imgY = tileY + imageTopPad;
   const int tileX = RoundedRaffMetrics::values.contentSidePadding;
 
   // Draw book card regardless, fill with message based on `hasContinueReading`
@@ -243,53 +250,39 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
                             Color::LightGray);
     renderer.fillRectDither(tileX + (tileWidth + coverWidth) / 2, imgY, (tileWidth - coverWidth) / 2,
                             RoundedRaffMetrics::values.homeCoverHeight, Color::LightGray);
-    renderer.fillRoundedRect(tileX, imgY + RoundedRaffMetrics::values.homeCoverHeight, tileWidth,
-                             tileHeight - (imgY - tileY + RoundedRaffMetrics::values.homeCoverHeight), kRowRadius,
-                             false, false, true, true, Color::LightGray);
+    const int captionTop = imgY + RoundedRaffMetrics::values.homeCoverHeight;
+    const int captionHeight = tileHeight - (captionTop - tileY);
+    renderer.fillRoundedRect(tileX, captionTop, tileWidth, captionHeight, kRowRadius, false, false, true, true,
+                             Color::LightGray);
+
+    const int textMaxWidth = std::max(20, tileWidth - 32);
+    const std::string title =
+        truncatedTextForRole(renderer, kTitleFontId, TextRole::UserContent, book.title.c_str(), textMaxWidth,
+                             EpdFontFamily::BOLD);
+    const char* continueText = tr(STR_CONTINUE_READING);
+    const int titleHeight = title.empty() ? 0 : getLineHeightForRole(renderer, kTitleFontId, TextRole::UserContent);
+    const int continueHeight = renderer.getLineHeight(kSubtitleFontId);
+    const int textGap = title.empty() ? 0 : 6;
+    const int blockHeight = titleHeight + textGap + continueHeight;
+    int textY = captionTop + std::max(0, (captionHeight - blockHeight) / 2);
+    if (!title.empty()) {
+      const int titleWidth =
+          getTextWidthForRole(renderer, kTitleFontId, TextRole::UserContent, title.c_str(), EpdFontFamily::BOLD);
+      drawTextForRole(renderer, kTitleFontId, TextRole::UserContent, tileX + (tileWidth - titleWidth) / 2, textY,
+                      title.c_str(), true, EpdFontFamily::BOLD);
+      textY += titleHeight + textGap;
+    }
+    const int continueWidth = renderer.getTextWidth(kSubtitleFontId, continueText);
+    renderer.drawText(kSubtitleFontId, tileX + (tileWidth - continueWidth) / 2, textY, continueText, true);
+
+    if (bookSelected) {
+      renderer.drawRoundedRect(tileX, tileY, tileWidth, tileHeight, 3, kRowRadius, true);
+    }
   } else {
     renderer.fillRoundedRect(tileX, tileY, tileWidth, tileHeight, kRowRadius, Color::LightGray);
     renderer.drawCenteredText(kTitleFontId, rect.y + rect.height / 2 - renderer.getLineHeight(kTitleFontId) / 2,
                               tr(STR_NO_OPEN_BOOK));
   }
-}
-
-void RoundedRaffTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
-                                      const std::function<std::string(int index)>& buttonLabel,
-                                      const std::function<UIIcon(int index)>& rowIcon) const {
-  (void)rowIcon;
-  const int sidePadding = RoundedRaffMetrics::values.contentSidePadding;
-  const int rowX = rect.x + sidePadding;
-  const int rowHeight = renderer.getLineHeight(kTitleFontId) + 20;  // 10px top + 10px bottom
-  const int rowGap = kSelectableRowGap;
-  const int rowStep = rowHeight + rowGap;
-  const int pageItems = std::max(1, rect.height / rowStep);
-  const int safeSelectedIndex = std::max(0, selectedIndex);
-  const int pageStartIndex = (safeSelectedIndex / pageItems) * pageItems;
-  const int menuTop = rect.y;
-  const int textLineHeight = renderer.getLineHeight(kTitleFontId);
-  const int menuMaxWidth = std::max(0, rect.width - sidePadding * 2);
-
-  for (int i = pageStartIndex; i < buttonCount && i < pageStartIndex + pageItems; ++i) {
-    const std::string label = buttonLabel(i);
-    const int rowY = menuTop + (i - pageStartIndex) * rowStep;
-    constexpr int kRowPaddingX = 40;  // 20px L/R
-    const int maxLabelWidth = std::max(0, menuMaxWidth - kRowPaddingX);
-    const std::string truncatedLabel =
-        renderer.truncatedText(kTitleFontId, label.c_str(), maxLabelWidth, EpdFontFamily::BOLD);
-    const int rowWidth = std::min(
-        menuMaxWidth, renderer.getTextWidth(kTitleFontId, truncatedLabel.c_str(), EpdFontFamily::BOLD) + kRowPaddingX);
-    const bool isSelected = selectedIndex == i;
-    renderer.fillRoundedRect(rowX, rowY, rowWidth, rowHeight, kMenuRadius, isSelected ? Color::Black : Color::White);
-    const int textY = rowY + (rowHeight - textLineHeight) / 2;
-    const int textX = rowX + kInteractiveInsetX;
-    if (selectedIndex == i) {
-      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), false, EpdFontFamily::BOLD);
-    } else {
-      renderer.drawText(kTitleFontId, textX, textY, truncatedLabel.c_str(), true, EpdFontFamily::BOLD);
-    }
-  }
-
-  drawScrollBar(renderer, rect, buttonCount, pageStartIndex, pageItems);
 }
 
 void RoundedRaffTheme::drawList(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,
@@ -375,6 +368,12 @@ void RoundedRaffTheme::drawList(const GfxRenderer& renderer, Rect rect, int item
 
 void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                        const char* btn4) const {
+  (void)renderer;
+  (void)btn1;
+  (void)btn2;
+  (void)btn3;
+  (void)btn4;
+  return;
   const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 

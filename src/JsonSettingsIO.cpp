@@ -147,6 +147,8 @@ bool JsonSettingsIO::saveSettings(const CrossPointSettings& s, const char* path)
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
   doc["language"] = (s.language < getLanguageCount()) ? LANGUAGE_CODES[s.language] : "EN";
   doc["sdFontFamilyName"] = s.sdFontFamilyName;
+  doc["systemFontFamily"] = s.systemFontFamily;
+  doc["sdSystemFontFamilyName"] = s.sdSystemFontFamilyName;
   doc["rtcStoresUtc"] = s.rtcStoresUtc != 0;
   doc["rtcVariantHint"] = s.rtcVariantHint;
   doc["rtcReferenceEpoch"] = s.rtcReferenceEpoch;
@@ -243,6 +245,15 @@ bool JsonSettingsIO::loadSettings(CrossPointSettings& s, const char* json, bool*
     s.fontFamily = CrossPointSettings::NOTOSERIF;
     if (needsResave) *needsResave = true;
   }
+
+  uint8_t systemFamily = doc["systemFontFamily"] | static_cast<uint8_t>(CrossPointSettings::NOTOSANS);
+  if (systemFamily >= CrossPointSettings::BUILTIN_FONT_COUNT) {
+    systemFamily = CrossPointSettings::NOTOSANS;
+  }
+  s.systemFontFamily = systemFamily;
+  const std::string sdSystemFontFamilyName = doc["sdSystemFontFamilyName"] | std::string("");
+  strncpy(s.sdSystemFontFamilyName, sdSystemFontFamilyName.c_str(), sizeof(s.sdSystemFontFamilyName) - 1);
+  s.sdSystemFontFamilyName[sizeof(s.sdSystemFontFamilyName) - 1] = '\0';
 
   using S = CrossPointSettings;
   s.frontButtonBack =

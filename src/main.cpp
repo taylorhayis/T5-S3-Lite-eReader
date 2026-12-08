@@ -24,6 +24,7 @@
 #include "PowerControl.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
+#include "network/WifiRadio.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "activities/Activity.h"
@@ -330,6 +331,7 @@ void setup() {
   t1 = millis();
 
   HalSystem::begin();
+  wifiRadioEnsureOff();
   gpio.begin();
   powerManager.begin();
   halClock.begin();

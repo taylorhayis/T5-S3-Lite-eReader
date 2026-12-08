@@ -14,6 +14,7 @@
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
 #include "util/StringUtils.h"
+#include "network/WifiRadio.h"
 #include "util/UrlUtils.h"
 
 namespace {
@@ -40,7 +41,7 @@ void OpdsBookBrowserActivity::onEnter() {
 
 void OpdsBookBrowserActivity::onExit() {
   Activity::onExit();
-  WiFi.mode(WIFI_OFF);
+  wifiRadioEnsureOff();
   entries.clear();
   navigationHistory.clear();
 }
@@ -163,6 +164,7 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
   // Show server name in header if available, otherwise generic title
   const char* headerTitle = server.name.empty() ? tr(STR_OPDS_BROWSER) : server.name.c_str();
   const TextRole headerRole = server.name.empty() ? TextRole::System : TextRole::UserContent;
+  drawWifiOnMark(renderer, pageWidth - 16, 15);
   BaseTheme::drawCenteredTextForRole(renderer, UI_12_FONT_ID, headerRole, 15, headerTitle, true, EpdFontFamily::BOLD);
 
   if (state == BrowserState::CHECK_WIFI || state == BrowserState::LOADING) {
@@ -407,8 +409,7 @@ void OpdsBookBrowserActivity::onWifiSelectionComplete(const bool connected) {
     requestUpdate(true);
     fetchFeed(currentPath);
   } else {
-    WiFi.disconnect();
-    WiFi.mode(WIFI_OFF);
+    wifiRadioEnsureOff();
     state = BrowserState::ERROR;
     errorMessage = tr(STR_WIFI_CONN_FAILED);
     requestUpdate();

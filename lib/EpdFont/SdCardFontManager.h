@@ -16,11 +16,11 @@ class SdCardFontManager {
   SdCardFontManager(const SdCardFontManager&) = delete;
   SdCardFontManager& operator=(const SdCardFontManager&) = delete;
 
-  // Load the font file matching the current reader font size enum and a
-  // separate fixed-size UI content font from the same family.
-  // Returns true on success.
-  bool loadFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t readerFontSizeEnum,
-                  uint8_t uiContentPointSize);
+  // Load the reader face at the current size enum, and the system face at
+  // 12/14/16/18 (closest file for each). The same family is not loaded twice
+  // for one point size. Either family pointer may be null.
+  bool loadSelection(const SdCardFontFamilyInfo* readerFamily, uint8_t readerFontSizeEnum,
+                     const SdCardFontFamilyInfo* systemFamily, GfxRenderer& renderer);
 
   // Unload everything, unregister from renderer.
   void unloadAll(GfxRenderer& renderer);
@@ -41,7 +41,10 @@ class SdCardFontManager {
     SdCardFont* font;  // heap-allocated, owned
     int fontId;
     uint8_t size;
+    std::string family;
+    uint8_t readerEnum = 0xFF;
   };
+  int fontIdForPointSize(const std::string& familyName, uint8_t pointSize) const;
   static int computeFontId(uint32_t contentHash, const char* familyName, uint8_t pointSize);
   bool loadFontFile(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& fileInfo, GfxRenderer& renderer,
                     int& outFontId);

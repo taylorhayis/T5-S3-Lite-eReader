@@ -344,12 +344,87 @@ int CrossPointSettings::getRefreshFrequency() const {
   }
 }
 
+namespace {
+
+int pointSizeOfKnownFace(const int fontId) {
+  switch (fontId) {
+    case UI_10_FONT_ID:
+    case SMALL_FONT_ID:
+    case UI_12_FONT_ID:
+    case NOTOSANS_12_FONT_ID:
+    case NOTOSERIF_12_FONT_ID:
+      return 12;
+    case NOTOSANS_14_FONT_ID:
+    case NOTOSERIF_14_FONT_ID:
+      return 14;
+    case NOTOSANS_16_FONT_ID:
+    case NOTOSERIF_16_FONT_ID:
+      return 16;
+    case NOTOSANS_18_FONT_ID:
+    case NOTOSERIF_18_FONT_ID:
+      return 18;
+    default:
+      return 0;
+  }
+}
+
+int builtinFaceId(const uint8_t family, const int point) {
+  const int sizes[] = {12, 14, 16, 18};
+  int best = 12;
+  int bestDelta = 100;
+  for (const int size : sizes) {
+    const int delta = size > point ? size - point : point - size;
+    if (delta < bestDelta) {
+      best = size;
+      bestDelta = delta;
+    }
+  }
+  if (family == CrossPointSettings::NOTOSERIF) {
+    switch (best) {
+      case 12:
+        return NOTOSERIF_12_FONT_ID;
+      case 14:
+        return NOTOSERIF_14_FONT_ID;
+      case 16:
+        return NOTOSERIF_16_FONT_ID;
+      default:
+        return NOTOSERIF_18_FONT_ID;
+    }
+  }
+  switch (best) {
+    case 12:
+      return NOTOSANS_12_FONT_ID;
+    case 14:
+      return NOTOSANS_14_FONT_ID;
+    case 16:
+      return NOTOSANS_16_FONT_ID;
+    default:
+      return NOTOSANS_18_FONT_ID;
+  }
+}
+
+}  // namespace
+
 int CrossPointSettings::getUserContentFontId() const {
-  if (sdFontFamilyName[0] != '\0' && sdFontIdResolver != nullptr) {
-    return sdFontIdResolver(sdFontResolverCtx, sdFontFamilyName, SD_FONT_UI_CONTENT_ROLE);
+  if (sdSystemFontFamilyName[0] != '\0' && sdFontIdResolver != nullptr) {
+    return sdFontIdResolver(sdFontResolverCtx, sdSystemFontFamilyName, SD_FONT_UI_CONTENT_ROLE);
   }
 
   return 0;
+}
+
+int CrossPointSettings::mapUiFont(const int fontId) const {
+  if (fontId == getReaderFontId()) return fontId;
+  const int point = pointSizeOfKnownFace(fontId);
+  if (point == 0) return fontId;
+  if (sdSystemFontFamilyName[0] != '\0' && sdFontIdResolver != nullptr) {
+    const int mapped = sdFontIdResolver(sdFontResolverCtx, sdSystemFontFamilyName, static_cast<uint8_t>(point));
+    if (mapped != 0) return mapped;
+  }
+  if (systemFontFamily == NOTOSERIF) {
+    return builtinFaceId(NOTOSERIF, point);
+  }
+  return fontId;
 }
 
 int CrossPointSettings::getReaderFontId() const {

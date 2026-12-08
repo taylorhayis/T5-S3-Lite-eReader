@@ -14,6 +14,16 @@
 #include "I18n.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "network/WifiRadio.h"
+#include "components/icons/book.h"
+#include "components/icons/folder.h"
+#include "components/icons/hotspot.h"
+#include "components/icons/library.h"
+#include "components/icons/recent.h"
+#include "components/icons/settings2.h"
+#include "components/icons/text24.h"
+#include "components/icons/transfer.h"
+#include "components/icons/wifi.h"
 #include "fontIds.h"
 
 // Internal constants
@@ -313,6 +323,13 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4) const {
+  // The T5 has no front button row. Those controls live on the case edges.
+  (void)renderer;
+  (void)btn1;
+  (void)btn2;
+  (void)btn3;
+  (void)btn4;
+  return;
   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
@@ -508,6 +525,11 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
       SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   // Position icon at right edge, drawBatteryRight will place text to the left
   const int batteryX = rect.x + rect.width - 12 - BaseMetrics::values.batteryWidth;
+  int batteryGroupLeft = batteryX;
+  if (showBatteryPercentage) {
+    batteryGroupLeft -= renderer.getTextWidth(SMALL_FONT_ID, "100%") + batteryPercentSpacing;
+  }
+  const int wifiMarkWidth = drawWifiOnMark(renderer, batteryGroupLeft - 6, rect.y + 5);
   drawBatteryRight(renderer,
                    Rect{batteryX, rect.y + 5, BaseMetrics::values.batteryWidth, BaseMetrics::values.batteryHeight},
                    showBatteryPercentage);
@@ -520,7 +542,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
     const int leadingWidth =
         (leadingLabel != nullptr && leadingLabel[0] != '\0') ? renderer.getTextWidth(SMALL_FONT_ID, leadingLabel) + 12 : 0;
     const int titleAreaX = rect.x + BaseMetrics::values.contentSidePadding + leadingWidth;
-    const int titleAreaRight = batteryX - 12;
+    const int titleAreaRight = batteryGroupLeft - 12 - wifiMarkWidth;
     const int titleAreaWidth = std::max(0, titleAreaRight - titleAreaX);
     auto truncatedTitle =
         truncatedTextForRole(renderer, UI_12_FONT_ID, titleRole, title, titleAreaWidth, EpdFontFamily::BOLD);
@@ -831,32 +853,108 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   }
 }
 
-void BaseTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
+namespace {
+constexpr int kAppIconSize = 32;
+constexpr int kAppTileGap = 18;
+constexpr int kAppTileRadius = 18;
+
+const uint8_t* homeAppIcon(const UIIcon icon, int& size) {
+  size = 32;
+  switch (icon) {
+    case UIIcon::Folder:
+      return FolderIcon;
+    case UIIcon::Book:
+      return BookIcon;
+    case UIIcon::Recent:
+      return RecentIcon;
+    case UIIcon::Settings:
+      return Settings2Icon;
+    case UIIcon::Transfer:
+      return TransferIcon;
+    case UIIcon::Library:
+      return LibraryIcon;
+    case UIIcon::Wifi:
+      return WifiIcon;
+    case UIIcon::Hotspot:
+      return HotspotIcon;
+    case UIIcon::Text:
+      size = 24;
+      return Text24Icon;
+    default:
+      return nullptr;
+  }
+}
+
+struct AppGrid {
+  int columns = 1;
+  int tileW = 0;
+  int tileH = 0;
+  int originX = 0;
+  int originY = 0;
+};
+
+AppGrid appGrid(const Rect menuRect, const int count) {
+  AppGrid grid;
+  if (count <= 0 || menuRect.width <= 0 || menuRect.height <= 0) {
+    return grid;
+  }
+  grid.columns = count <= 1 ? 1 : 2;
+  const int rows = (count + grid.columns - 1) / grid.columns;
+  const int tileW = (menuRect.width - kAppTileGap * (grid.columns + 1)) / grid.columns;
+  const int tileH = (menuRect.height - kAppTileGap * (rows + 1)) / std::max(1, rows);
+  // Use the full column width so labels are not cropped. Height stays the shorter
+  // of the two so a tall menu does not stretch the buttons into tall rectangles.
+  grid.tileW = std::max(72, tileW);
+  grid.tileH = std::max(72, std::min(tileW, tileH));
+  const int gridW = grid.columns * grid.tileW + (grid.columns - 1) * kAppTileGap;
+  const int gridH = rows * grid.tileH + (rows - 1) * kAppTileGap;
+  grid.originX = menuRect.x + (menuRect.width - gridW) / 2;
+  grid.originY = menuRect.y + std::max(kAppTileGap, (menuRect.height - gridH) / 2);
+  return grid;
+}
+}  // namespace
+
+Rect BaseTheme::homeAppTileRect(const GfxRenderer&, const Rect menuRect, const int index, const int count) const {
+  const AppGrid grid = appGrid(menuRect, count);
+  if (grid.tileW <= 0 || grid.tileH <= 0 || index < 0 || index >= count) {
+    return Rect{0, 0, 0, 0};
+  }
+  const int column = index % grid.columns;
+  const int row = index / grid.columns;
+  return Rect{grid.originX + column * (grid.tileW + kAppTileGap), grid.originY + row * (grid.tileH + kAppTileGap),
+              grid.tileW, grid.tileH};
+}
+
+void BaseTheme::drawButtonMenu(GfxRenderer& renderer, const Rect rect, const int buttonCount, const int selectedIndex,
                                const std::function<std::string(int index)>& buttonLabel,
                                const std::function<UIIcon(int index)>& rowIcon) const {
   for (int i = 0; i < buttonCount; ++i) {
-    const int tileY = BaseMetrics::values.verticalSpacing + rect.y +
-                      static_cast<int>(i) * (BaseMetrics::values.menuRowHeight + BaseMetrics::values.menuSpacing);
-
+    const Rect tile = homeAppTileRect(renderer, rect, i, buttonCount);
+    if (tile.width <= 0) {
+      continue;
+    }
     const bool selected = selectedIndex == i;
+    renderer.fillRoundedRect(tile.x, tile.y, tile.width, tile.height, kAppTileRadius,
+                             selected ? Color::LightGray : Color::White);
+    renderer.drawRoundedRect(tile.x, tile.y, tile.width, tile.height, selected ? 3 : 2, kAppTileRadius, true);
 
-    if (selected) {
-      renderer.fillRect(rect.x + BaseMetrics::values.contentSidePadding, tileY,
-                        rect.width - BaseMetrics::values.contentSidePadding * 2, BaseMetrics::values.menuRowHeight);
-    } else {
-      renderer.drawRect(rect.x + BaseMetrics::values.contentSidePadding, tileY,
-                        rect.width - BaseMetrics::values.contentSidePadding * 2, BaseMetrics::values.menuRowHeight);
+    const int labelFont = UI_12_FONT_ID;
+    const int shownLabelHeight = renderer.getLineHeight(labelFont);
+    int iconSize = kAppIconSize;
+    const uint8_t* icon = rowIcon != nullptr ? homeAppIcon(rowIcon(i), iconSize) : nullptr;
+    const int groupHeight = (icon != nullptr ? iconSize + 12 : 0) + shownLabelHeight;
+    const int groupY = tile.y + std::max(8, (tile.height - groupHeight) / 2);
+    if (icon != nullptr) {
+      const int iconX = tile.x + (tile.width - iconSize) / 2;
+      renderer.drawIcon(icon, iconX, groupY, iconSize, iconSize);
     }
 
-    std::string labelStr = buttonLabel(i);
-    const char* label = labelStr.c_str();
-    const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, label);
-    const int textX = rect.x + (rect.width - textWidth) / 2;
-    const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-    const int textY =
-        tileY + (BaseMetrics::values.menuRowHeight - lineHeight) / 2;  // vertically centered assuming y is top of text
-    // Invert text when the tile is selected, to contrast with the filled background
-    renderer.drawText(UI_10_FONT_ID, textX, textY, label, selectedIndex != i);
+    const std::string label = buttonLabel ? buttonLabel(i) : std::string();
+    const std::string shown = renderer.truncatedText(labelFont, label.c_str(), tile.width - 20);
+    const int textWidth = renderer.getTextWidth(labelFont, shown.c_str());
+    const int textX = tile.x + (tile.width - textWidth) / 2;
+    const int textY = groupY + (icon != nullptr ? iconSize + 12 : 0);
+    renderer.drawText(labelFont, textX, textY, shown.c_str(), true);
   }
 }
 
@@ -921,7 +1019,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   const int leftClusterX = metrics.statusBarHorizontalMargin + orientedMarginLeft + 1;
   const int rightClusterX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - orientedMarginRight;
   int leftClusterWidth = 0;
-  int rightClusterWidth = 0;
+  int rightClusterWidth = drawWifiOnMark(renderer, rightClusterX, textY);
 
   if (SETTINGS.statusBarBookProgressPercentage || SETTINGS.statusBarChapterPageCount) {
     // Right aligned text for progress counter
@@ -936,7 +1034,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     }
 
     const int progressTextWidth = renderer.getTextWidth(SMALL_FONT_ID, progressStr);
-    renderer.drawText(SMALL_FONT_ID, rightClusterX - progressTextWidth, textY, progressStr);
+    renderer.drawText(SMALL_FONT_ID, rightClusterX - rightClusterWidth - progressTextWidth, textY, progressStr);
     rightClusterWidth += progressTextWidth;
   }
 

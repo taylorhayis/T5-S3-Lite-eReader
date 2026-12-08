@@ -6,6 +6,7 @@
 
 #include "../Activity.h"
 #include "RecentBooksStore.h"
+#include "components/OptionSheet.h"
 #include "util/ButtonNavigator.h"
 
 class FileBrowserActivity final : public Activity {
@@ -17,7 +18,14 @@ class FileBrowserActivity final : public Activity {
   // Deletion
   void clearFileMetadata(const std::string& fullPath);
   void openSelectedEntry();
+  void deleteSelectedFile();
   void confirmDeleteSelectedFile();
+  void openFileActions();
+  void applyFileAction(int index);
+  void beginRenameSelectedFile();
+  void applyRename(const std::string& fullPath, const std::string& oldName, const std::string& typedName);
+
+  OptionSheet fileActions_;
 
   ButtonNavigator buttonNavigator;
 
@@ -40,6 +48,10 @@ class FileBrowserActivity final : public Activity {
   // Data loading
   void loadFiles();
   size_t findEntry(const std::string& name) const;
+  bool showsTransferButton() const { return mode == Mode::Books; }
+  Rect transferButtonRect() const;
+  int listContentTop() const;
+  int pageItemCount() const;
 
  public:
   explicit FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialPath = "/",

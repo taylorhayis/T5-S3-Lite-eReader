@@ -4,6 +4,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <vector>
 
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -106,6 +107,9 @@ bool KeyboardEntryActivity::handleKeyPress() {
       case SpecialKeyType::Mode: {
         delPressCount = 0;
         hintVisible = false;
+        if (inputType == InputType::Multiline) {
+          return insertChar('\n');
+        }
         if (urlMode) {
           urlMode = false;
           symMode = false;
@@ -365,8 +369,7 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
   const auto& metrics = UITheme::getInstance().getMetrics();
 
   const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
-  const int inputStartY = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing +
-                          metrics.verticalSpacing * 4 + metrics.keyboardVerticalOffset;
+  const int inputStartY = textFieldTop();
 
   std::string displayText;
   if (inputType == InputType::Password && !passwordVisible) {
@@ -400,15 +403,21 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
   int lineStartIdx = 0;
   int lineEndIdx = static_cast<int>(displayText.length());
   int textWidth = 0;
-  while (true) {
-    std::string lineText = displayText.substr(lineStartIdx, lineEndIdx - lineStartIdx);
+  while (lineStartIdx <= static_cast<int>(displayText.length())) {
+    const auto hardBreak = displayText.find('\n', static_cast<size_t>(lineStartIdx));
+    if (hardBreak != std::string::npos && static_cast<int>(hardBreak) < lineEndIdx) {
+      lineEndIdx = static_cast<int>(hardBreak);
+    }
+    std::string lineText = displayText.substr(lineStartIdx, std::max(0, lineEndIdx - lineStartIdx));
     textWidth = renderer.getTextAdvanceX(UI_12_FONT_ID, lineText.c_str(), EpdFontFamily::REGULAR);
-    if (textWidth <= maxLineWidth) {
-      if (lineEndIdx == static_cast<int>(displayText.length())) {
+    if (textWidth <= maxLineWidth || lineEndIdx <= lineStartIdx + 1) {
+      if (lineEndIdx >= static_cast<int>(displayText.length())) {
         break;
       }
       inputHeight += lineHeight;
-      lineStartIdx = lineEndIdx;
+      lineStartIdx = lineEndIdx < static_cast<int>(displayText.length()) && displayText[lineEndIdx] == '\n'
+                         ? lineEndIdx + 1
+                         : std::max(lineEndIdx, lineStartIdx + 1);
       lineEndIdx = static_cast<int>(displayText.length());
     } else {
       lineEndIdx -= 1;
@@ -435,11 +444,15 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
   const int keyWidth = (keyboardWidth - (contentCols - 1) * keySpacing) / contentCols;
   const int leftMargin = (pageWidth - (contentCols * keyWidth + (contentCols - 1) * keySpacing)) / 2;
   const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
-  const int keyboardStartY = metrics.keyboardBottomAligned
-                                 ? pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing -
-                                       (keyHeight + keySpacing) * getContentRowCount() - bottomKeyHeight -
-                                       bottomRowGap + metrics.keyboardVerticalOffset
-                                 : inputStartY + inputHeight + lineHeight + metrics.verticalSpacing;
+  const int keyboardStartY = keyboardKeyOriginY(pageHeight);
+  int closeX = 0;
+  int closeY = 0;
+  int closeSize = 0;
+  keyboardCloseButton(pageWidth, keyboardStartY, closeX, closeY, closeSize);
+  if (x >= closeX && x < closeX + closeSize && y >= closeY && y < closeY + closeSize) {
+    onCancel();
+    return true;
+  }
 
   const int bkSpacing = metrics.keyboardBottomKeySpacing;
   const int abcKeyWidth = (keyboardWidth - (COLS - 1) * keySpacing) / COLS;
@@ -490,7 +503,9 @@ bool KeyboardEntryActivity::onTouchTap(int16_t x, int16_t y) {
     }
   }
 
-  const int inputFieldBottom = inputStartY + inputHeight + lineHeight + metrics.verticalSpacing;
+  const int inputFieldBottom = inputType == InputType::Multiline
+                                  ? closeY
+                                  : inputStartY + inputHeight + lineHeight + metrics.verticalSpacing;
   if (y >= inputStartY - 8 && y <= inputFieldBottom) {
     cursorMode = true;
     togglePos = false;
@@ -514,8 +529,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, title.c_str());
 
   const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
-  const int inputStartY = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing +
-                          metrics.verticalSpacing * 4 + metrics.keyboardVerticalOffset;
+  const int inputStartY = textFieldTop();
   int inputHeight = 0;
 
   std::string displayText;
@@ -563,15 +577,37 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   int cursorPixelX = effectiveMargin;
   int cursorLineY = inputStartY;
   bool cursorDrawn = false;
+  const bool multiline = inputType == InputType::Multiline;
+  struct NoteLine {
+    int start;
+    int end;
+    bool ownsEnd;
+    int width;
+  };
+  std::vector<NoteLine> noteLines;
+  const int pinnedKeyboardY = keyboardKeyOriginY(pageHeight);
+  int closeX = 0;
+  int closeY = 0;
+  int closeSize = 0;
+  keyboardCloseButton(pageWidth, pinnedKeyboardY, closeX, closeY, closeSize);
 
-  while (true) {
-    std::string lineText = displayText.substr(lineStartIdx, lineEndIdx - lineStartIdx);
+  while (lineStartIdx <= static_cast<int>(displayText.length())) {
+    const auto hardBreak = displayText.find('\n', static_cast<size_t>(lineStartIdx));
+    if (hardBreak != std::string::npos && static_cast<int>(hardBreak) < lineEndIdx) {
+      lineEndIdx = static_cast<int>(hardBreak);
+    }
+    std::string lineText = displayText.substr(lineStartIdx, std::max(0, lineEndIdx - lineStartIdx));
     textWidth = renderer.getTextAdvanceX(UI_12_FONT_ID, lineText.c_str(), EpdFontFamily::REGULAR);
-    if (textWidth <= maxLineWidth) {
-      const bool isLastLine = (lineEndIdx == static_cast<int>(displayText.length()));
+    if (textWidth <= maxLineWidth || lineEndIdx <= lineStartIdx + 1) {
+      const bool isLastLine = (lineEndIdx >= static_cast<int>(displayText.length()));
+      const bool endsAtNewline =
+          lineEndIdx < static_cast<int>(displayText.length()) && displayText[lineEndIdx] == '\n';
+      if (multiline) {
+        noteLines.push_back(NoteLine{lineStartIdx, lineEndIdx, isLastLine || endsAtNewline, textWidth});
+      }
       bool isCursorLine = false;
-      if (!cursorDrawn && cursorPos >= lineStartIdx &&
-          (isLastLine ? cursorPos <= lineEndIdx : cursorPos < lineEndIdx)) {
+      if (!multiline && !cursorDrawn && cursorPos >= lineStartIdx &&
+          (isLastLine || endsAtNewline ? cursorPos <= lineEndIdx : cursorPos < lineEndIdx)) {
         std::string beforeCursor;
         if (isPassword && !passwordVisible && cursorMode) {
           beforeCursor = std::string(cursorPos - lineStartIdx, '*');
@@ -599,7 +635,9 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       }
 
       const int lineStartX = centerText ? effectiveMargin + (maxLineWidth - textWidth) / 2 : effectiveMargin;
-      if (isCursorLine && cursorMode && isPassword && !passwordVisible && !togglePos) {
+      if (multiline) {
+        // Drawn after the wrap pass so a long note stays above the keyboard.
+      } else if (isCursorLine && cursorMode && isPassword && !passwordVisible && !togglePos) {
         // Draw text in 3 parts to avoid block cursor overflowing onto next char.
         // displayText uses '*' for all chars; actual char may be wider than '*'.
         // Part 1: chars before cursor position
@@ -621,10 +659,57 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       }
 
       inputHeight += lineHeight;
-      lineStartIdx = lineEndIdx;
+      lineStartIdx = endsAtNewline ? lineEndIdx + 1 : lineEndIdx;
       lineEndIdx = displayText.length();
     } else {
       lineEndIdx -= 1;
+    }
+  }
+
+  if (multiline) {
+    if (noteLines.empty()) {
+      noteLines.push_back(NoteLine{0, static_cast<int>(displayText.length()), true, 0});
+    }
+    int cursorLine = static_cast<int>(noteLines.size()) - 1;
+    for (int i = 0; i < static_cast<int>(noteLines.size()); ++i) {
+      const NoteLine& line = noteLines[i];
+      const int cursor = static_cast<int>(cursorPos);
+      if (cursor >= line.start && (line.ownsEnd ? cursor <= line.end : cursor < line.end)) {
+        cursorLine = i;
+        break;
+      }
+    }
+    const int maxLines =
+        std::max(1, (closeY - inputStartY - lineHeight - metrics.verticalSpacing) / std::max(1, lineHeight));
+    const int visible = std::min(maxLines, static_cast<int>(noteLines.size()));
+    int first = cursorLine - visible + 1;
+    if (first < 0) {
+      first = 0;
+    }
+    if (first + visible > static_cast<int>(noteLines.size())) {
+      first = static_cast<int>(noteLines.size()) - visible;
+    }
+    inputHeight = 0;
+    for (int i = 0; i < visible; ++i) {
+      const NoteLine& line = noteLines[first + i];
+      const int lineY = inputStartY + inputHeight;
+      const int length = std::max(0, line.end - line.start);
+      const std::string lineText = displayText.substr(line.start, static_cast<size_t>(length));
+      const int lineStartX = centerText ? effectiveMargin + (maxLineWidth - line.width) / 2 : effectiveMargin;
+      renderer.drawText(UI_12_FONT_ID, lineStartX, lineY, lineText.c_str());
+      if (first + i == cursorLine) {
+        const int cursor = static_cast<int>(cursorPos);
+        const int beforeCount = std::max(0, std::min(cursor, line.end) - line.start);
+        const std::string beforeCursor = displayText.substr(line.start, static_cast<size_t>(beforeCount));
+        const int beforeWidth =
+            renderer.getTextAdvanceX(UI_12_FONT_ID, beforeCursor.c_str(), EpdFontFamily::REGULAR);
+        cursorPixelX = lineStartX + beforeWidth;
+        cursorLineY = lineY;
+        cursorDrawn = true;
+      }
+      if (i + 1 < visible) {
+        inputHeight += lineHeight;
+      }
     }
   }
 
@@ -699,13 +784,9 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const int keyboardWidth = pageWidth * metrics.keyboardWidthPercent / 100;
   const int keyWidth = (keyboardWidth - (contentCols - 1) * keySpacing) / contentCols;
   const int leftMargin = (pageWidth - (contentCols * keyWidth + (contentCols - 1) * keySpacing)) / 2;
-
   const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
-  const int keyboardStartY = metrics.keyboardBottomAligned
-                                 ? pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing -
-                                       (keyHeight + keySpacing) * getContentRowCount() - bottomKeyHeight -
-                                       bottomRowGap + metrics.keyboardVerticalOffset
-                                 : inputStartY + inputHeight + lineHeight + metrics.verticalSpacing;
+
+  const int keyboardStartY = pinnedKeyboardY;
 
   const int tipsLh = renderer.getLineHeight(SMALL_FONT_ID);
   const int underlineBottom = inputStartY + inputHeight + lineHeight + metrics.verticalSpacing + 4;
@@ -722,8 +803,8 @@ void KeyboardEntryActivity::render(RenderLock&&) {
     tipCount = 1 + (inputType == InputType::Url ? 1 : 0) + (!text.empty() ? 1 : 0);
   }
 
-  if (tipCount > 0) {
-    int y = (underlineBottom + keyboardStartY) / 2 - (tipCount + 1) * tipsLh / 2;
+  if (tipCount > 0 && underlineBottom + 4 + (tipCount + 1) * tipsLh < closeY) {
+    int y = underlineBottom + 4;
     drawTip(tr(STR_KB_TIPS), y);
     y += tipsLh;
     if (cursorMode) {
@@ -783,14 +864,11 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
     for (int col = 0; col < contentCols; col++) {
       const int keyX = rowLeftMargin + col * (keyWidth + keySpacing);
-      const bool isSelected = row == selectedRow && col == selectedCol;
-      const bool activeKeySelected = isSelected && !cursorMode;
 
       if (urlMode) {
         const int snippetIdx = col + row * 3;
         if (snippetIdx < URL_SNIPPET_COUNT) {
-          GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, urlSnippets[snippetIdx],
-                              activeKeySelected, nullptr);
+          GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, urlSnippets[snippetIdx], false, nullptr);
         }
       } else {
         const KeyDef& key = layout[row][col];
@@ -806,14 +884,13 @@ void KeyboardEntryActivity::render(RenderLock&&) {
         const char primaryBuf[2] = {primaryChar, '\0'};
         const char secondaryBuf[2] = {secondaryChar, '\0'};
         const bool showSecondary = !symMode && row == 0 && secondaryChar != '\0';
-        GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, primaryBuf, activeKeySelected,
+        GUI.drawKeyboardKey(renderer, Rect{keyX, rowY, keyWidth, keyHeight}, primaryBuf, false,
                             showSecondary ? secondaryBuf : nullptr);
       }
     }
   }
 
   const int bottomRowY = keyboardStartY + contentRows * (keyHeight + keySpacing) + bottomRowGap;
-  const bool bottomSelected = isBottomRow(selectedRow);
 
   struct BottomKeyInfo {
     KeyboardKeyType themeType;
@@ -822,7 +899,8 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const BottomKeyInfo bottomKeys[BOTTOM_KEY_COUNT] = {
       {(symMode || urlMode || inputType == InputType::Url) ? KeyboardKeyType::Disabled : KeyboardKeyType::Shift,
        (symMode || urlMode || inputType == InputType::Url) ? shiftString[0] : shiftString[shiftState]},
-      {KeyboardKeyType::Mode, urlMode ? "abc" : (symMode ? "abc" : "#@!")},
+      {KeyboardKeyType::Mode,
+       inputType == InputType::Multiline ? "Enter" : (urlMode ? "abc" : (symMode ? "abc" : "#@!"))},
       {inputType == InputType::Url ? KeyboardKeyType::Mode : KeyboardKeyType::Space,
        inputType == InputType::Url ? "URL" : nullptr},
       {KeyboardKeyType::Del, nullptr},
@@ -831,51 +909,16 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   for (int i = 0; i < BOTTOM_KEY_COUNT; i++) {
     const int keyX = bottomLeftMargin + i * (bottomKeyWidth + bkSpacing);
-    const bool isSelected = bottomSelected && i == selectedCol;
-
-    const bool activeKeySelected = isSelected && !cursorMode;
-    GUI.drawKeyboardKey(renderer, Rect{keyX, bottomRowY, bottomKeyWidth, bottomKeyHeight}, bottomKeys[i].label,
-                        activeKeySelected, nullptr, bottomKeys[i].themeType);
+    GUI.drawKeyboardKey(renderer, Rect{keyX, bottomRowY, bottomKeyWidth, bottomKeyHeight}, bottomKeys[i].label, false,
+                        nullptr, bottomKeys[i].themeType);
   }
 
-  if (cursorMode) {
-    int selKeyX, selKeyY, selKeyW, selKeyH;
-    if (isBottomRow(selectedRow)) {
-      selKeyX = bottomLeftMargin + selectedCol * (bottomKeyWidth + bkSpacing);
-      selKeyY = bottomRowY;
-      selKeyW = bottomKeyWidth;
-      selKeyH = bottomKeyHeight;
-    } else {
-      const int rowLM = urlMode ? urlLeftMargin : leftMargin;
-      selKeyX = rowLM + selectedCol * (keyWidth + keySpacing);
-      selKeyY = keyboardStartY + selectedRow * (keyHeight + keySpacing);
-      selKeyW = keyWidth;
-      selKeyH = keyHeight;
-    }
-    if (isBottomRow(selectedRow)) {
-      GUI.drawKeyboardKey(renderer, Rect{selKeyX, selKeyY, selKeyW, selKeyH}, bottomKeys[selectedCol].label, true,
-                          nullptr, bottomKeys[selectedCol].themeType, true);
-    } else if (urlMode) {
-      const int idx = selectedCol + selectedRow * 3;
-      if (idx < URL_SNIPPET_COUNT) {
-        GUI.drawKeyboardKey(renderer, Rect{selKeyX, selKeyY, selKeyW, selKeyH}, urlSnippets[idx], true, nullptr,
-                            KeyboardKeyType::Normal, true);
-      }
-    } else {
-      const KeyDef& selKey = layout[selectedRow][selectedCol];
-      char selPrimary = selKey.primary;
-      char selSecondary = selKey.secondary;
-      if (!symMode && shiftState > 0 && selKey.secondary != '\0') {
-        selPrimary = selKey.secondary;
-        selSecondary = selKey.primary;
-      }
-      const char selPrimaryBuf[2] = {selPrimary, '\0'};
-      const char selSecondaryBuf[2] = {selSecondary, '\0'};
-      const bool selShowSecondary = !symMode && selectedRow == 0 && selSecondary != '\0';
-      GUI.drawKeyboardKey(renderer, Rect{selKeyX, selKeyY, selKeyW, selKeyH}, selPrimaryBuf, true,
-                          selShowSecondary ? selSecondaryBuf : nullptr, KeyboardKeyType::Normal, true);
-    }
-  }
+  renderer.drawRoundedRect(closeX, closeY, closeSize, closeSize, 2, 8, true);
+  const int closeInset = 12;
+  renderer.drawLine(closeX + closeInset, closeY + closeInset, closeX + closeSize - closeInset,
+                    closeY + closeSize - closeInset, 2, true);
+  renderer.drawLine(closeX + closeSize - closeInset, closeY + closeInset, closeX + closeInset,
+                    closeY + closeSize - closeInset, 2, true);
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
@@ -895,4 +938,23 @@ void KeyboardEntryActivity::onCancel() {
   result.isCancelled = true;
   setResult(std::move(result));
   finish();
+}
+
+int KeyboardEntryActivity::textFieldTop() const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  return metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+}
+
+int KeyboardEntryActivity::keyboardKeyOriginY(int pageHeight) const {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int bottomRowGap = metrics.keyboardBottomKeySpacing > 0 ? 4 : 0;
+  return pageHeight - metrics.buttonHintsHeight - metrics.verticalSpacing -
+         (metrics.keyboardKeyHeight + metrics.keyboardKeySpacing) * getContentRowCount() -
+         metrics.keyboardBottomKeyHeight - bottomRowGap + metrics.keyboardVerticalOffset;
+}
+
+void KeyboardEntryActivity::keyboardCloseButton(int pageWidth, int keyOriginY, int& x, int& y, int& size) const {
+  size = 40;
+  x = pageWidth - 12 - size;
+  y = keyOriginY - 8 - size;
 }

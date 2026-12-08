@@ -14,6 +14,7 @@
 #include <cstring>
 #include <vector>
 
+#include "NotesActivity.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
@@ -42,8 +43,15 @@ void recordUserContentText(FontCacheManager* fcm, const int systemFontId, const 
 }
 }  // namespace
 
+Rect homeMenuRect(const GfxRenderer& renderer) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int menuTop = metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset;
+  const int menuBottom = renderer.getScreenHeight() - metrics.buttonHintsHeight - 6;
+  return Rect{0, menuTop, renderer.getScreenWidth(), menuBottom > menuTop ? menuBottom - menuTop : 0};
+}
+
 int HomeActivity::getMenuItemCount() const {
-  int count = 4;  // File Browser, Recents, File transfer, Settings
+  int count = 4;  // File Browser, Recents, Notes, Settings
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -246,10 +254,8 @@ void HomeActivity::loop() {
   }
 }
 
-bool HomeActivity::onTouchTap(int16_t, int16_t y) {
+bool HomeActivity::onTouchTap(int16_t x, int16_t y) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
-  const auto pageHeight = renderer.getScreenHeight();
 
   if (!metrics.homeContinueReadingInMenu && !recentBooks.empty() && y >= metrics.homeTopPadding &&
       y < metrics.homeTopPadding + metrics.homeCoverTileHeight) {
@@ -258,16 +264,13 @@ bool HomeActivity::onTouchTap(int16_t, int16_t y) {
     return true;
   }
 
-  const Rect menuRect{0, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, pageWidth,
-                      pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
-                                    metrics.homeMenuTopOffset + metrics.buttonHintsHeight)};
-  const int menuCount = getMenuItemCount() - (metrics.homeContinueReadingInMenu ? 0 : recentBooks.size());
+  const Rect menuRect = homeMenuRect(renderer);
+  const int menuCount = getMenuItemCount() - (metrics.homeContinueReadingInMenu ? 0 : static_cast<int>(recentBooks.size()));
   if (menuCount <= 0) return false;
 
   for (int i = 0; i < menuCount; ++i) {
-    const int rowY =
-        metrics.verticalSpacing + menuRect.y + static_cast<int>(i) * (metrics.menuRowHeight + metrics.menuSpacing);
-    if (y >= rowY && y < rowY + metrics.menuRowHeight) {
+    const Rect tile = GUI.homeAppTileRect(renderer, menuRect, i, menuCount);
+    if (x >= tile.x && x < tile.x + tile.width && y >= tile.y && y < tile.y + tile.height) {
       selectorIndex = metrics.homeContinueReadingInMenu ? i : static_cast<int>(recentBooks.size()) + i;
       activateSelection(selectorIndex);
       return true;
@@ -295,7 +298,7 @@ void HomeActivity::render(RenderLock&&) {
       fcm != nullptr && visibleTextKey != lastVisibleTextPrewarmKey) {
     fcm->resetRecordedText();
     if (!recentBooks.empty()) {
-      recordUserContentText(fcm, UI_12_FONT_ID, recentBooks[0].title.c_str());
+      recordUserContentText(fcm, UI_12_FONT_ID, recentBooks[0].title.c_str(), EpdFontFamily::BOLD);
       recordUserContentText(fcm, UI_10_FONT_ID, recentBooks[0].author.c_str());
       recordUserContentText(fcm, UI_12_FONT_ID, UTF8_ELLIPSIS);
       recordUserContentText(fcm, UI_10_FONT_ID, UTF8_ELLIPSIS);
@@ -324,9 +327,9 @@ void HomeActivity::render(RenderLock&&) {
                           std::bind(&HomeActivity::storeCoverBuffer, this));
 
   // Build menu items dynamically
-  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_MENU_RECENT_BOOKS), tr(STR_FILE_TRANSFER),
+  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_MENU_RECENT_BOOKS), "Notes",
                                         tr(STR_SETTINGS_TITLE)};
-  std::vector<UIIcon> menuIcons = {Folder, Recent, Transfer, Settings};
+  std::vector<UIIcon> menuIcons = {Folder, Recent, Text, Settings};
 
   if (hasOpdsServers) {
     menuItems.insert(menuItems.begin() + 2, tr(STR_OPDS_BROWSER));
@@ -340,11 +343,7 @@ void HomeActivity::render(RenderLock&&) {
   }
 
   GUI.drawButtonMenu(
-      renderer,
-      Rect{0, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, pageWidth,
-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
-      static_cast<int>(menuItems.size()),
+      renderer, homeMenuRect(renderer), static_cast<int>(menuItems.size()),
       metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
       [&menuItems](int index) { return std::string(menuItems[index]); },
       [&menuIcons](int index) { return menuIcons[index]; });
@@ -367,7 +366,7 @@ void HomeActivity::activateSelection(int index) {
   const int fileBrowserIdx = idx++;
   const int recentsIdx = idx++;
   const int opdsLibraryIdx = hasOpdsServers ? idx++ : -1;
-  const int fileTransferIdx = idx++;
+  const int notesIdx = idx++;
   const int settingsIdx = idx;
 
   if (index < static_cast<int>(recentBooks.size())) {
@@ -378,8 +377,8 @@ void HomeActivity::activateSelection(int index) {
     onRecentsOpen();
   } else if (menuSelectedIndex == opdsLibraryIdx) {
     onOpdsBrowserOpen();
-  } else if (menuSelectedIndex == fileTransferIdx) {
-    onFileTransferOpen();
+  } else if (menuSelectedIndex == notesIdx) {
+    onNotesOpen();
   } else if (menuSelectedIndex == settingsIdx) {
     onSettingsOpen();
   }
@@ -391,6 +390,8 @@ void HomeActivity::onRecentsOpen() { activityManager.goToRecentBooks(); }
 
 void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
 
-void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
+void HomeActivity::onNotesOpen() {
+  startActivityForResult(std::make_unique<NotesActivity>(renderer, mappedInput), [](const ActivityResult&) {});
+}
 
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
