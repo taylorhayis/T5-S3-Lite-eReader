@@ -70,9 +70,9 @@ Put books in `/` or `/Books` on the card. Settings, progress, and the cover cach
 
 ## Where it came from
 
-The reading engine, settings, SD cache, and web transfer started in [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader). [T5S3-Reader](https://github.com/ShallowGreen123/T5S3-Reader) brought that firmware onto the LilyGo T5S3 and the EPD47 board. This repo continues from that port and narrows it to the Pro Lite.
+The reading engine, settings, SD cache, and web transfer started in [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader). [T5S3-Reader](https://github.com/ShallowGreen123/T5S3-Reader) brought that firmware onto the LilyGo T5S3. This repo continues from that port and keeps only the Pro Lite.
 
-The panel and the board files come from LilyGo's [T5S3 4.7 e-paper Pro](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) hardware repo. The original CrossPoint sources are MIT, copyright Dave Allie. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The panel and the board files come from LilyGo's [T5S3 4.7 e-paper Pro](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO) hardware repo. The original CrossPoint sources are MIT, copyright Dave Allie. See [LICENSE](LICENSE).
 
 ## Flash it
 

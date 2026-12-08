@@ -94,8 +94,6 @@ class HalDisplay {
 #if defined(BOARD_T5S3_PRO) || defined(BOARD_T5S3)
   T5S3M5GfxDisplay* gfx = nullptr;
   lgfx::LGFX_Sprite* panelCanvas = nullptr;
-#elif defined(BOARD_LILYGO_EPD47_S3)
-  uint8_t* epdFrameBuffer = nullptr;
 #endif
   uint8_t* frameBuffer = nullptr;
   uint8_t* grayscaleLsbBuffer = nullptr;

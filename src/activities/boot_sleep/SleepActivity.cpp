@@ -167,7 +167,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
   if (poweringOff) {
     renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95,
-                              gpio.deviceIsEpd47() ? "Press PWR to power on" : "Hold PWR to power on");
+                              "Hold PWR to power on");
   } else {
     renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
     renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 120, "Tap screen to wake");

@@ -20,3 +20,4 @@ build
 *.local*
 webUI/
 Other/
+firmware/*.bin

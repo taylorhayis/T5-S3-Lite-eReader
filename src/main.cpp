@@ -136,7 +136,6 @@ unsigned long t1 = 0;
 unsigned long t2 = 0;
 constexpr unsigned long kBootConfirmHoldMs = 700;
 constexpr unsigned long kPcaButtonPowerOffHoldMs = 2000;
-constexpr unsigned long kEpd47PowerOffHoldMs = 2000;
 
 // Verify power button press duration on wake-up from deep sleep
 // Pre-condition: isWakeupByPowerButton() == true
@@ -555,36 +554,19 @@ void loop() {
   const auto pcaNavButton = flipUi ? MappedInputManager::Button::Up : MappedInputManager::Button::Down;
 
   static bool powerButtonLongPressHandled = false;
-  if (gpio.deviceIsEpd47()) {
-    if (gpio.isPressed(HalGPIO::BTN_POWER)) {
-      if (!powerButtonLongPressHandled && gpio.getHeldTime() >= kEpd47PowerOffHoldMs) {
-        LOG_DBG("MAIN", "EPD47 power button long press requested deep-sleep power-off");
-        powerButtonLongPressHandled = true;
-        enterPowerOffKeepingScreen("Powered off");
-        return;
-      }
-    } else {
-      if (gpio.wasReleased(HalGPIO::BTN_POWER) && !powerButtonLongPressHandled) {
-        LOG_DBG("MAIN", "EPD47 power button short press mapped to Back");
-        queueHardwareButtonTap(MappedInputManager::Button::Back);
-      }
-      powerButtonLongPressHandled = false;
+  if (gpio.isPressed(HalGPIO::BTN_POWER)) {
+    if (!powerButtonLongPressHandled && gpio.getHeldTime() >= kBootConfirmHoldMs) {
+      LOG_DBG("MAIN", "BOOT long press mapped to Confirm");
+      powerButtonLongPressHandled = true;
+      queueHardwareButtonTap(MappedInputManager::Button::Confirm);
     }
   } else {
-    if (gpio.isPressed(HalGPIO::BTN_POWER)) {
-      if (!powerButtonLongPressHandled && gpio.getHeldTime() >= kBootConfirmHoldMs) {
-        LOG_DBG("MAIN", "BOOT long press mapped to Confirm");
-        powerButtonLongPressHandled = true;
-        queueHardwareButtonTap(MappedInputManager::Button::Confirm);
-      }
-    } else {
-      if (gpio.wasReleased(HalGPIO::BTN_POWER) && !powerButtonLongPressHandled) {
-        LOG_DBG("MAIN", "BOOT short press mapped to %s",
-                isReaderPage ? (effectiveSwap ? "PageForward" : "PageBack") : (flipUi ? "Down" : "Up"));
-        queueHardwareButtonTap(isReaderPage ? bootPageButton : bootNavButton);
-      }
-      powerButtonLongPressHandled = false;
+    if (gpio.wasReleased(HalGPIO::BTN_POWER) && !powerButtonLongPressHandled) {
+      LOG_DBG("MAIN", "BOOT short press mapped to %s",
+              isReaderPage ? (effectiveSwap ? "PageForward" : "PageBack") : (flipUi ? "Down" : "Up"));
+      queueHardwareButtonTap(isReaderPage ? bootPageButton : bootNavButton);
     }
+    powerButtonLongPressHandled = false;
   }
 
   static bool pcaPowerOffHandled = false;
