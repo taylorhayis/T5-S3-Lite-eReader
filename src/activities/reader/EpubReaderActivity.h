@@ -7,6 +7,7 @@
 
 #include "BookmarkEntry.h"
 #include "EpubReaderMenuActivity.h"
+#include "ReaderSettingsOverlay.h"
 #include "activities/Activity.h"
 
 enum class TextRole : int;
@@ -41,6 +42,15 @@ class EpubReaderActivity final : public Activity {
   // Tracks whether the current book has been removed from Recents for reaching the end;
   // re-added if the reader navigates away from the end-of-book state.
   bool recentsEntryRemoved = false;
+  bool chromeVisible = false;
+  bool readingSettingsOpen = false;
+  bool bookMenuOpen = false;
+  bool brightnessOpen = false;
+  int bookMenuIndex = 0;
+  OptionSheet bookPicker_;
+  bool showNoteSaved = false;
+  uint8_t orientationWhenSettingsOpened = 0;
+  ReaderSettingsOverlay readingSettings_;
   std::vector<BookmarkEntry> cachedBookmarks;
   unsigned long bookmarkMessageTime = 0UL;
 
@@ -65,6 +75,15 @@ class EpubReaderActivity final : public Activity {
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   bool launchKOReaderSync();
   void openReaderMenu();
+  void openReadingSettings();
+  void closeReadingSettings();
+  void openBookMenu();
+  void closeBookMenu(bool restoreChrome);
+  void activateBookRow();
+  void savePageAsNote();
+  void drawReadingHeader();
+  void drawBookMenu();
+  bool drawTransientChrome();
   void applyOrientation(uint8_t orientation);
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void pageTurn(bool isForwardTurn);

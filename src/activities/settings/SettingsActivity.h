@@ -19,12 +19,14 @@ enum class SettingAction {
   KOReaderSync,
   OPDSBrowser,
   Network,
+  FileTransfer,
   BatteryStatus,
   ClearCache,
   CheckForUpdates,
   SdFirmwareUpdate,
   Language,
   DownloadFonts,
+  Time,
 };
 
 struct SettingInfo {
@@ -155,28 +157,16 @@ struct SettingInfo {
 class SettingsActivity final : public Activity {
   ButtonNavigator buttonNavigator;
 
-  int selectedCategoryIndex = 0;  // Currently selected category
-  int selectedSettingIndex = 0;
-  int settingsCount = 0;
+  int categoryIndex = 0;
+  int rowIndex = 0;
+  bool brightnessOpen = false;
+  SettingInfo sleepSetting;
 
-  // Per-category settings derived from shared list + device-only actions
-  std::vector<SettingInfo> displaySettings;
-  std::vector<SettingInfo> readerSettings;
-  std::vector<SettingInfo> controlsSettings;
-  std::vector<SettingInfo> systemSettings;
-  const std::vector<SettingInfo>* currentSettings = nullptr;
-
-  static constexpr int categoryCount = 4;
-  static const StrId categoryNames[categoryCount];
-
-  void enterCategory(int categoryIndex);
-  void toggleCurrentSetting();
-  void rebuildSettingsLists();
-  void openSettingPicker();
+  void activateRow();
+  void changeCategory(int index);
+  void openSleepPicker();
   void applyPickerChoice(int index);
-  void finishSettingChange(const SettingInfo& setting);
-  int listTop() const;
-  int listBottom() const;
+  int rowCount() const;
 
   OptionSheet picker_;
 
@@ -187,5 +177,6 @@ class SettingsActivity final : public Activity {
   void onExit() override;
   void loop() override;
   bool onTouchTap(int16_t x, int16_t y) override;
+  bool showsHomeTouchButton() const override { return false; }
   void render(RenderLock&&) override;
 };

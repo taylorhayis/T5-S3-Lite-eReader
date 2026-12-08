@@ -16,12 +16,28 @@ constexpr char RECENT_BOOKS_FILE_BIN[] = "/.crosspoint/recent.bin";
 constexpr char RECENT_BOOKS_FILE_JSON[] = "/.crosspoint/recent.json";
 constexpr char RECENT_BOOKS_FILE_BAK[] = "/.crosspoint/recent.bin.bak";
 constexpr int MAX_RECENT_BOOKS = 10;
+
+bool isNotesPath(const std::string& path) { return path == "/Notes" || path.rfind("/Notes/", 0) == 0; }
 }  // namespace
 
 RecentBooksStore RecentBooksStore::instance;
 
+bool RecentBooksStore::dropNotes() {
+  const size_t before = recentBooks.size();
+  recentBooks.erase(std::remove_if(recentBooks.begin(), recentBooks.end(),
+                                   [](const RecentBook& book) { return isNotesPath(book.path); }),
+                    recentBooks.end());
+  return recentBooks.size() != before;
+}
+
 void RecentBooksStore::addBook(const std::string& path, const std::string& title, const std::string& author,
                                const std::string& coverBmpPath) {
+  if (isNotesPath(path)) {
+    if (dropNotes()) saveToFile();
+    return;
+  }
+  dropNotes();
+
   // Remove existing entry if present
   auto it =
       std::find_if(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& book) { return book.path == path; });
@@ -118,13 +134,16 @@ bool RecentBooksStore::loadFromFile() {
   if (Storage.exists(RECENT_BOOKS_FILE_JSON)) {
     String json = Storage.readFile(RECENT_BOOKS_FILE_JSON);
     if (!json.isEmpty()) {
-      return JsonSettingsIO::loadRecentBooks(*this, json.c_str());
+      if (!JsonSettingsIO::loadRecentBooks(*this, json.c_str())) return false;
+      if (dropNotes()) saveToFile();
+      return true;
     }
   }
 
   // Fall back to binary migration
   if (Storage.exists(RECENT_BOOKS_FILE_BIN)) {
     if (loadFromBinaryFile()) {
+      dropNotes();
       saveToFile();
       Storage.rename(RECENT_BOOKS_FILE_BIN, RECENT_BOOKS_FILE_BAK);
       LOG_DBG("RBS", "Migrated recent.bin to recent.json");

@@ -174,8 +174,11 @@ class CrossPointSettings {
   uint8_t sleepScreen = DARK;
   // Power off screen settings (same options/modes as sleepScreen)
   uint8_t powerOffScreen = DARK;
-  // Front-light/backlight brightness level (0 = off, 10 = max)
+  // Front-light slider position, 1-10. Turning the light off does not move this.
+  // A stored 0 is the old "off" value and is migrated on load.
   uint8_t backlightLevel = 2;
+  // 0 = light off at the current slider position, 1 = light on at backlightLevel.
+  uint8_t backlightEnabled = 1;
   // Sleep screen cover mode settings
   uint8_t sleepScreenCoverMode = FIT;
   // Sleep screen cover filter
@@ -278,6 +281,25 @@ class CrossPointSettings {
   uint8_t rtcVariantHint = 0;
   // Reference epoch from the last successful network sync / RTC write-back.
   uint32_t rtcReferenceEpoch = 0;
+
+  // Level actually sent to the front light. Off keeps the slider where it is.
+  uint8_t appliedBacklightLevel() const {
+    return backlightEnabled && backlightLevel > 0 ? backlightLevel : static_cast<uint8_t>(0);
+  }
+
+  // Move the slider and turn the light on at that point.
+  void rememberBacklightSlider(uint8_t level) {
+    if (level < 1) level = 1;
+    if (level > 10) level = 10;
+    backlightLevel = level;
+    backlightEnabled = 1;
+  }
+
+  // Turn the light on or off without moving the slider.
+  void setBacklightEnabled(bool on) {
+    if (backlightLevel < 1 || backlightLevel > 10) backlightLevel = 2;
+    backlightEnabled = on ? 1 : 0;
+  }
 
   ~CrossPointSettings() = default;
 

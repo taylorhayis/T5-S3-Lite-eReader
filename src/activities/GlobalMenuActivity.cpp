@@ -72,9 +72,9 @@ void GlobalMenuActivity::loop() {
     // While the backlight button is focused, Left/Right adjust brightness and only
     // Up/Down navigate, so the two functions don't collide on the same buttons.
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right},
-                                         [this] { applyBacklightLevel(SETTINGS.backlightLevel + 1); });
+                                         [this] { applyBacklightLevel(SETTINGS.appliedBacklightLevel() + 1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left},
-                                         [this] { applyBacklightLevel(SETTINGS.backlightLevel - 1); });
+                                         [this] { applyBacklightLevel(SETTINGS.appliedBacklightLevel() - 1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, moveNext);
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, movePrevious);
   } else {
@@ -109,7 +109,8 @@ bool GlobalMenuActivity::onTouchTap(int16_t x, int16_t y) {
     getButtonRect(BUTTON_BACKLIGHT, bx, by, bw, bh);
     if (x >= bx && x < bx + bw && y >= by && y < by + bh) {
       selectedIndex = BUTTON_BACKLIGHT;
-      applyBacklightLevel(x < bx + bw / 2 ? SETTINGS.backlightLevel - 1 : SETTINGS.backlightLevel + 1);
+      applyBacklightLevel(x < bx + bw / 2 ? SETTINGS.appliedBacklightLevel() - 1
+                                         : SETTINGS.appliedBacklightLevel() + 1);
       requestUpdate();
       return true;
     }
@@ -129,7 +130,7 @@ bool GlobalMenuActivity::onTouchTap(int16_t x, int16_t y) {
 void GlobalMenuActivity::activateSelection() {
   if (selectedIndex == BUTTON_BACKLIGHT) {
     // Confirm cycles the shared global backlight level up, wrapping 10 -> 0.
-    applyBacklightLevel(SETTINGS.backlightLevel >= 10 ? 0 : SETTINGS.backlightLevel + 1);
+    applyBacklightLevel(SETTINGS.appliedBacklightLevel() >= 10 ? 0 : SETTINGS.appliedBacklightLevel() + 1);
     return;
   }
   triggerShutdown();
@@ -141,11 +142,18 @@ void GlobalMenuActivity::applyBacklightLevel(int level) {
   }
   if (level < 0) level = 0;
   if (level > 10) level = 10;
-  if (level == SETTINGS.backlightLevel) {
+  const int applied = SETTINGS.appliedBacklightLevel();
+  if (level == applied) {
     return;
   }
-  SETTINGS.backlightLevel = static_cast<uint8_t>(level);
-  Board::setBacklightLevel(SETTINGS.backlightLevel);
+  if (level == 0) {
+    SETTINGS.setBacklightEnabled(false);
+  } else if (applied == 0) {
+    SETTINGS.setBacklightEnabled(true);
+  } else {
+    SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(level));
+  }
+  Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
   SETTINGS.saveToFile();
   requestUpdate();
 }
@@ -220,7 +228,7 @@ void GlobalMenuActivity::render(RenderLock&&) {
   int bx, by, bw, bh;
   if (hasBacklight()) {
     getButtonRect(BUTTON_BACKLIGHT, bx, by, bw, bh);
-    drawBacklightButton(bx, by, bw, bh, selectedIndex == BUTTON_BACKLIGHT, SETTINGS.backlightLevel);
+    drawBacklightButton(bx, by, bw, bh, selectedIndex == BUTTON_BACKLIGHT, SETTINGS.appliedBacklightLevel());
   }
 
   getButtonRect(BUTTON_SHUTDOWN, bx, by, bw, bh);

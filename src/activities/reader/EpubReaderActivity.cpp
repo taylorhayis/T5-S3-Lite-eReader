@@ -1,8 +1,10 @@
 #include "EpubReaderActivity.h"
 
+#include <Board.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
+#include <HalClock.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -12,6 +14,7 @@
 #include <esp_system.h>
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -30,7 +33,9 @@
 #include "QrDisplayActivity.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
+#include "components/StatusChrome.h"
 #include "components/UITheme.h"
+#include "components/icons/cog.h"
 #include "fontIds.h"
 #include "util/BookmarkUtil.h"
 #include "util/ScreenshotUtil.h"
@@ -38,6 +43,114 @@
 namespace {
 // pagesPerRefresh now comes from SETTINGS.getRefreshFrequency()
 constexpr unsigned long skipChapterMs = 700;
+
+struct ReadingHeaderButtons {
+  Rect gear;
+  Rect book;
+};
+
+ReadingHeaderButtons readingHeaderButtons(const GfxRenderer& renderer, const int pageWidth) {
+  const int line = StatusChrome::statusLine(renderer);
+  const int height = line + 8;
+  const int y = StatusChrome::kStatusY + (line - height) / 2;
+  const int gearW = height;
+  const char* bookLabel = "Book";
+  const int bookW = renderer.getTextWidth(UI_12_FONT_ID, bookLabel, EpdFontFamily::BOLD) + 28;
+  constexpr int gap = 8;
+  const int x = (pageWidth - bookW - gap - gearW) / 2;
+  return {Rect{x + bookW + gap, y, gearW, height}, Rect{x, y, bookW, height}};
+}
+
+enum class BookAction : uint8_t {
+  Chapter,
+  Footnotes,
+  Bookmarks,
+  ToggleBookmark,
+  GoToPercent,
+  AutoTurn,
+  Screenshot,
+  Qr,
+  SaveNote,
+  Sync,
+  DeleteCache,
+  GoHome
+};
+
+const char* bookActionLabel(const BookAction action) {
+  switch (action) {
+    case BookAction::Chapter:
+      return tr(STR_SELECT_CHAPTER);
+    case BookAction::Footnotes:
+      return tr(STR_FOOTNOTES);
+    case BookAction::Bookmarks:
+      return tr(STR_BOOKMARKS);
+    case BookAction::ToggleBookmark:
+      return tr(STR_TOGGLE_BOOKMARK);
+    case BookAction::GoToPercent:
+      return tr(STR_GO_TO_PERCENT);
+    case BookAction::AutoTurn:
+      return tr(STR_AUTO_TURN_PAGES_PER_MIN);
+    case BookAction::Screenshot:
+      return tr(STR_SCREENSHOT_BUTTON);
+    case BookAction::Qr:
+      return tr(STR_DISPLAY_QR);
+    case BookAction::SaveNote:
+      return "Save Page to Note";
+    case BookAction::Sync:
+      return tr(STR_SYNC_PROGRESS);
+    case BookAction::DeleteCache:
+      return tr(STR_DELETE_CACHE);
+    case BookAction::GoHome:
+      return tr(STR_GO_HOME_BUTTON);
+  }
+  return "";
+}
+
+std::vector<BookAction> bookActions(const bool hasFootnotes, const bool hasBookmarks) {
+  std::vector<BookAction> actions;
+  actions.push_back(BookAction::Chapter);
+  if (hasFootnotes) actions.push_back(BookAction::Footnotes);
+  if (hasBookmarks) actions.push_back(BookAction::Bookmarks);
+  actions.push_back(BookAction::ToggleBookmark);
+  actions.push_back(BookAction::GoToPercent);
+  actions.push_back(BookAction::AutoTurn);
+  actions.push_back(BookAction::Screenshot);
+  actions.push_back(BookAction::Qr);
+  actions.push_back(BookAction::SaveNote);
+  actions.push_back(BookAction::Sync);
+  actions.push_back(BookAction::DeleteCache);
+  actions.push_back(BookAction::GoHome);
+  return actions;
+}
+
+EpubReaderMenuActivity::MenuAction menuActionFor(const BookAction action) {
+  switch (action) {
+    case BookAction::Chapter:
+      return EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER;
+    case BookAction::Footnotes:
+      return EpubReaderMenuActivity::MenuAction::FOOTNOTES;
+    case BookAction::Bookmarks:
+      return EpubReaderMenuActivity::MenuAction::BOOKMARKS;
+    case BookAction::ToggleBookmark:
+      return EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK;
+    case BookAction::GoToPercent:
+      return EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT;
+    case BookAction::Screenshot:
+      return EpubReaderMenuActivity::MenuAction::SCREENSHOT;
+    case BookAction::Qr:
+      return EpubReaderMenuActivity::MenuAction::DISPLAY_QR;
+    case BookAction::Sync:
+      return EpubReaderMenuActivity::MenuAction::SYNC;
+    case BookAction::DeleteCache:
+      return EpubReaderMenuActivity::MenuAction::DELETE_CACHE;
+    case BookAction::GoHome:
+      return EpubReaderMenuActivity::MenuAction::GO_HOME;
+    case BookAction::AutoTurn:
+    case BookAction::SaveNote:
+      break;
+  }
+  return EpubReaderMenuActivity::MenuAction::GO_HOME;
+}
 // pages per minute, first item is 1 to prevent division by zero if accessed
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 constexpr size_t initialBookmarkCacheCapacity = 16;
@@ -239,16 +352,105 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+  if ((showBookmarkMessage || showNoteSaved) &&
+      (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showBookmarkMessage = false;
+    showNoteSaved = false;
     requestUpdate();
+  }
+
+  if (brightnessOpen) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Right) ||
+        mappedInput.wasPressed(MappedInputManager::Button::PageForward)) {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1);
+      requestUpdate();
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Left) ||
+               mappedInput.wasPressed(MappedInputManager::Button::PageBack)) {
+      StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1);
+      requestUpdate();
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      brightnessOpen = false;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+    }
+    return;
+  }
+
+  if (readingSettingsOpen) {
+    if (readingSettings_.loop(mappedInput)) requestUpdate();
+    if (readingSettings_.consumeClose()) closeReadingSettings();
+    return;
+  }
+
+  if (bookMenuOpen) {
+    if (bookPicker_.isOpen()) {
+      if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+        const int choice = bookPicker_.confirm();
+        bookPicker_.close();
+        closeBookMenu(false);
+        toggleAutoPageTurn(static_cast<uint8_t>(choice));
+        requestUpdate();
+      } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+        bookPicker_.close();
+        requestUpdate();
+      } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+                 mappedInput.wasReleased(MappedInputManager::Button::Left) ||
+                 mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
+        bookPicker_.move(-1);
+        requestUpdate();
+      } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+                 mappedInput.wasReleased(MappedInputManager::Button::Right) ||
+                 mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+        bookPicker_.move(1);
+        requestUpdate();
+      }
+      return;
+    }
+
+    const int count = static_cast<int>(bookActions(!currentPageFootnotes.empty(), !cachedBookmarks.empty()).size());
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      activateBookRow();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      closeBookMenu(true);
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
+               mappedInput.wasReleased(MappedInputManager::Button::Left) ||
+               mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
+      bookMenuIndex = count == 0 ? 0 : (bookMenuIndex - 1 + count) % count;
+      requestUpdate();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+               mappedInput.wasReleased(MappedInputManager::Button::Right) ||
+               mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+      bookMenuIndex = count == 0 ? 0 : (bookMenuIndex + 1) % count;
+      requestUpdate();
+    }
+    return;
+  }
+
+  if (chromeVisible) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      openReadingSettings();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      chromeVisible = false;
+      requestUpdate();
+    } else {
+      const auto turn = ReaderUtils::detectPageTurn(mappedInput);
+      if (turn.prev || turn.next) {
+        chromeVisible = false;
+        requestUpdate();
+      }
+    }
+    return;
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (ignoreNextConfirmRelease) {
       ignoreNextConfirmRelease = false;
     } else {
-      openReaderMenu();
+      chromeVisible = true;
+      requestUpdate();
     }
   }
 
@@ -357,7 +559,7 @@ void EpubReaderActivity::loop() {
   }
 }
 
-bool EpubReaderActivity::onTouchTap(int16_t x, int16_t) {
+bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
   if (!epub) return false;
 
   if (automaticPageTurnActive) {
@@ -367,6 +569,112 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t) {
   }
 
   const int width = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(width, pageHeight);
+    if (x >= modal.slider.x && x < modal.slider.x + modal.slider.width && y >= modal.slider.y &&
+        y < modal.slider.y + modal.slider.height) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
+    } else if (x >= modal.toggle.x && x < modal.toggle.x + modal.toggle.width && y >= modal.toggle.y &&
+               y < modal.toggle.y + modal.toggle.height) {
+      StatusChrome::toggleBacklightPower();
+    } else if (x < modal.card.x || x >= modal.card.x + modal.card.width || y < modal.card.y ||
+               y >= modal.card.y + modal.card.height) {
+      brightnessOpen = false;
+    }
+    requestUpdate();
+    return true;
+  }
+
+  if (readingSettingsOpen) {
+    readingSettings_.onTap(renderer, x, y);
+    if (readingSettings_.consumeClose()) {
+      closeReadingSettings();
+    } else {
+      requestUpdate();
+    }
+    return true;
+  }
+
+  if (bookMenuOpen) {
+    if (bookPicker_.isOpen()) {
+      const int hit = bookPicker_.tap(renderer, x, y, 8);
+      if (hit == -2) {
+        bookPicker_.close();
+      } else if (hit == -3) {
+        bookPicker_.page(-1);
+      } else if (hit == -4) {
+        bookPicker_.page(1);
+      } else if (hit >= 0) {
+        bookPicker_.close();
+        closeBookMenu(false);
+        toggleAutoPageTurn(static_cast<uint8_t>(hit));
+      }
+      requestUpdate();
+      return true;
+    }
+    const auto actions = bookActions(!currentPageFootnotes.empty(), !cachedBookmarks.empty());
+    const int pageWidth = width;
+    const int line12 = renderer.getLineHeight(UI_12_FONT_ID);
+    const int rowH = 12 + line12 + 12;
+    const int backH = StatusChrome::statusLine(renderer) + 8;
+    const int headerH = 14 + backH + 12;
+    const int cardW = pageWidth - 36;
+    const int cardX = (pageWidth - cardW) / 2;
+    int cardH = headerH + static_cast<int>(actions.size()) * rowH +
+                std::max(0, static_cast<int>(actions.size()) - 1) * 8 + 14;
+    int cardY = 48;
+    if (cardY + cardH > pageHeight - 24) cardY = std::max(16, pageHeight - 24 - cardH);
+    const Rect card{cardX, cardY, cardW, cardH};
+    const Rect back = StatusChrome::backButtonRect(renderer, cardX + 14, cardY + 14);
+    if (x >= back.x && x < back.x + back.width && y >= back.y && y < back.y + back.height) {
+      closeBookMenu(true);
+      return true;
+    }
+    const int rowX = cardX + 14;
+    const int rowW = cardW - 28;
+    int rowY = back.y + back.height + 12;
+    for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
+      if (x >= rowX && x < rowX + rowW && y >= rowY && y < rowY + rowH) {
+        bookMenuIndex = i;
+        activateBookRow();
+        return true;
+      }
+      rowY += rowH + 8;
+    }
+    if (x < card.x || x >= card.x + card.width || y < card.y || y >= card.y + card.height) {
+      closeBookMenu(true);
+    }
+    return true;
+  }
+
+  if (chromeVisible) {
+    if (y < StatusChrome::contentTop(renderer)) {
+      const ReadingHeaderButtons buttons = readingHeaderButtons(renderer, width);
+      if (x >= buttons.gear.x && x < buttons.gear.x + buttons.gear.width && y >= buttons.gear.y &&
+          y < buttons.gear.y + buttons.gear.height) {
+        openReadingSettings();
+        return true;
+      }
+      if (x >= buttons.book.x && x < buttons.book.x + buttons.book.width && y >= buttons.book.y &&
+          y < buttons.book.y + buttons.book.height) {
+        openBookMenu();
+        return true;
+      }
+      const Rect backlight = StatusChrome::backlightHitRect(renderer, width);
+      if (Board::capabilities().hasBacklight && x >= backlight.x && x < backlight.x + backlight.width &&
+          y >= backlight.y && y < backlight.y + backlight.height) {
+        brightnessOpen = true;
+        requestUpdate();
+        return true;
+      }
+      return true;
+    }
+    chromeVisible = false;
+    requestUpdate();
+    return true;
+  }
+
   if (x < width / 3) {
     if (ReaderUtils::isPageTurnInputBlocked()) {
       return true;
@@ -386,7 +694,8 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t) {
       requestUpdate();
     }
   } else {
-    openReaderMenu();
+    chromeVisible = true;
+    requestUpdate();
   }
   return true;
 }
@@ -615,6 +924,208 @@ bool EpubReaderActivity::launchKOReaderSync() {
           }
         }
       });
+  return true;
+}
+
+void EpubReaderActivity::openReadingSettings() {
+  orientationWhenSettingsOpened = SETTINGS.orientation;
+  readingSettings_.prepare();
+  readingSettingsOpen = true;
+  chromeVisible = false;
+  brightnessOpen = false;
+  requestUpdate();
+}
+
+void EpubReaderActivity::openBookMenu() {
+  bookMenuOpen = true;
+  bookMenuIndex = 0;
+  bookPicker_.close();
+  chromeVisible = false;
+  readingSettingsOpen = false;
+  brightnessOpen = false;
+  requestUpdate();
+}
+
+void EpubReaderActivity::closeBookMenu(const bool restoreChrome) {
+  bookMenuOpen = false;
+  bookPicker_.close();
+  chromeVisible = restoreChrome;
+  requestUpdate();
+}
+
+void EpubReaderActivity::savePageAsNote() {
+  if (!section || !epub) return;
+  auto page = section->loadPageFromSectionFile();
+  if (!page) return;
+  const std::string text = extractPageText(*page);
+  if (text.empty()) return;
+
+  Storage.mkdir("/Notes");
+  std::string title = epub->getTitle();
+  for (char& c : title) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' ||
+        c == '|') {
+      c = '-';
+    }
+  }
+  while (!title.empty() && std::isspace(static_cast<unsigned char>(title.front()))) title.erase(title.begin());
+  while (!title.empty() && std::isspace(static_cast<unsigned char>(title.back()))) title.pop_back();
+  if (title.size() > 48) title.resize(48);
+  if (title.empty()) title = "Page";
+
+  const std::string base = title + " p" + std::to_string(section->currentPage + 1);
+  std::string path = "/Notes/" + base + ".txt";
+  int suffix = 2;
+  while (Storage.exists(path.c_str())) {
+    path = "/Notes/" + base + " " + std::to_string(suffix++) + ".txt";
+  }
+  const std::string body = epub->getTitle() + "\nPage " + std::to_string(section->currentPage + 1) + "\n\n" + text;
+  if (Storage.writeFile(path.c_str(), String(body.c_str()))) {
+    showNoteSaved = true;
+    bookmarkMessageTime = millis();
+  }
+}
+
+void EpubReaderActivity::activateBookRow() {
+  const auto actions = bookActions(!currentPageFootnotes.empty(), !cachedBookmarks.empty());
+  if (bookMenuIndex < 0 || bookMenuIndex >= static_cast<int>(actions.size())) return;
+  const BookAction action = actions[static_cast<size_t>(bookMenuIndex)];
+  if (action == BookAction::AutoTurn) {
+    const char* labels[] = {tr(STR_STATE_OFF), "1", "3", "6", "12"};
+    int current = 0;
+    if (automaticPageTurnActive) {
+      for (int i = 1; i < static_cast<int>(std::size(PAGE_TURN_RATES)); ++i) {
+        if (pageTurnDuration == (60UL * 1000UL) / PAGE_TURN_RATES[i]) current = i;
+      }
+    }
+    bookPicker_.open(tr(STR_AUTO_TURN_PAGES_PER_MIN), {labels, labels + 5}, current);
+    requestUpdate();
+    return;
+  }
+  if (action == BookAction::SaveNote) {
+    savePageAsNote();
+    closeBookMenu(false);
+    return;
+  }
+  closeBookMenu(false);
+  onReaderMenuConfirm(menuActionFor(action));
+}
+
+void EpubReaderActivity::closeReadingSettings() {
+  const bool changed = readingSettings_.readerSettingsChanged();
+  const uint8_t orientationNow = SETTINGS.orientation;
+  readingSettingsOpen = false;
+  chromeVisible = true;
+  brightnessOpen = false;
+  if (orientationNow != orientationWhenSettingsOpened) {
+    SETTINGS.orientation = orientationWhenSettingsOpened;
+    applyOrientation(orientationNow);
+  } else if (changed) {
+    RenderLock lock(*this);
+    if (section) {
+      cachedSpineIndex = currentSpineIndex;
+      cachedChapterTotalPageCount = section->pageCount;
+      nextPageNumber = section->currentPage;
+    }
+    section.reset();
+  }
+  requestUpdate();
+}
+
+void EpubReaderActivity::drawReadingHeader() {
+  const int pageWidth = renderer.getScreenWidth();
+  const int rule = StatusChrome::ruleY(renderer);
+  renderer.fillRect(0, 0, pageWidth, rule + 2, false);
+  char clockLabel[6] = {};
+  if (!SETTINGS.hideClock && halClock.formatTime(clockLabel, sizeof(clockLabel))) {
+    renderer.drawText(UI_12_FONT_ID, StatusChrome::kSide, StatusChrome::kStatusY, clockLabel, true,
+                      EpdFontFamily::REGULAR);
+  }
+  const ReadingHeaderButtons buttons = readingHeaderButtons(renderer, pageWidth);
+  renderer.fillRoundedRect(buttons.gear.x, buttons.gear.y, buttons.gear.width, buttons.gear.height,
+                           buttons.gear.height / 2, Color::White);
+  renderer.drawRoundedRect(buttons.gear.x, buttons.gear.y, buttons.gear.width, buttons.gear.height, 2,
+                           buttons.gear.height / 2, true);
+  constexpr int gearSize = 24;
+  renderer.drawIcon(Cog24Icon, buttons.gear.x + (buttons.gear.width - gearSize) / 2,
+                    buttons.gear.y + (buttons.gear.height - gearSize) / 2, gearSize, gearSize);
+
+  renderer.fillRoundedRect(buttons.book.x, buttons.book.y, buttons.book.width, buttons.book.height,
+                           buttons.book.height / 2, Color::White);
+  renderer.drawRoundedRect(buttons.book.x, buttons.book.y, buttons.book.width, buttons.book.height, 2,
+                           buttons.book.height / 2, true);
+  const char* bookLabel = "Book";
+  const int bookTextW = renderer.getTextWidth(UI_12_FONT_ID, bookLabel, EpdFontFamily::BOLD);
+  const int bookTextH = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawText(UI_12_FONT_ID, buttons.book.x + (buttons.book.width - bookTextW) / 2,
+                    buttons.book.y + (buttons.book.height - bookTextH) / 2, bookLabel, true, EpdFontFamily::BOLD);
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
+}
+
+void EpubReaderActivity::drawBookMenu() {
+  if (bookPicker_.isOpen()) {
+    bookPicker_.draw(renderer, 8);
+    return;
+  }
+
+  const auto actions = bookActions(!currentPageFootnotes.empty(), !cachedBookmarks.empty());
+  if (bookMenuIndex >= static_cast<int>(actions.size())) bookMenuIndex = 0;
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  const int line12 = renderer.getLineHeight(UI_12_FONT_ID);
+  const int rowH = 12 + line12 + 12;
+  constexpr int rowGap = 8;
+  constexpr int radius = 16;
+  const int backH = StatusChrome::statusLine(renderer) + 8;
+  const int headerH = 14 + backH + 12;
+  const int cardW = pageWidth - 36;
+  const int cardX = (pageWidth - cardW) / 2;
+  const int rowsH = static_cast<int>(actions.size()) * rowH + std::max(0, static_cast<int>(actions.size()) - 1) * rowGap;
+  int cardH = headerH + rowsH + 14;
+  int cardY = 48;
+  if (cardY + cardH > pageHeight - 24) cardY = std::max(16, pageHeight - 24 - cardH);
+  const Rect back = StatusChrome::backButtonRect(renderer, cardX + 14, cardY + 14);
+
+  StatusChrome::drawBlockShadow(renderer, cardX, cardY, cardW, cardH, 20);
+  renderer.fillRoundedRect(cardX, cardY, cardW, cardH, 20, Color::White);
+  renderer.drawRoundedRect(cardX, cardY, cardW, cardH, 3, 20, true);
+  StatusChrome::drawBackButton(renderer, back);
+  const char* title = "Book";
+  const int titleW = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, cardX + (cardW - titleW) / 2, back.y + (back.height - line12) / 2, title, true,
+                    EpdFontFamily::BOLD);
+
+  const int rowX = cardX + 14;
+  const int rowW = cardW - 28;
+  int rowY = back.y + back.height + 12;
+  for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
+    const bool focused = i == bookMenuIndex;
+    StatusChrome::drawBlockShadow(renderer, rowX, rowY, rowW, rowH, radius);
+    renderer.fillRoundedRect(rowX, rowY, rowW, rowH, radius, Color::White);
+    renderer.drawRoundedRect(rowX, rowY, rowW, rowH, focused ? 3 : 2, radius, true);
+    const char* label = bookActionLabel(actions[static_cast<size_t>(i)]);
+    const std::string shown = renderer.truncatedText(UI_12_FONT_ID, label, rowW - 28, EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, rowX + 14, rowY + (rowH - line12) / 2, shown.c_str(), true, EpdFontFamily::BOLD);
+    rowY += rowH + rowGap;
+  }
+}
+
+bool EpubReaderActivity::drawTransientChrome() {
+  if (!chromeVisible && !readingSettingsOpen && !bookMenuOpen && !brightnessOpen) return false;
+  if (bookMenuOpen) {
+    drawBookMenu();
+  } else if (readingSettingsOpen) {
+    readingSettings_.draw(renderer);
+  } else if (chromeVisible) {
+    drawReadingHeader();
+  }
+  if (brightnessOpen && !readingSettingsOpen) {
+    StatusChrome::drawBrightnessModal(
+        renderer, StatusChrome::brightnessModal(renderer.getScreenWidth(), renderer.getScreenHeight()));
+  }
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   return true;
 }
 
@@ -908,7 +1419,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     ScreenshotUtil::takeScreenshot(renderer);
   }
 
-  if (showBookmarkMessage) {
+  if (showNoteSaved) {
+    GUI.drawPopup(renderer, "Saved to Notes");
+  } else if (showBookmarkMessage) {
     GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
   }
 }
@@ -995,6 +1508,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   page->render(renderer, SETTINGS.getReaderFontId(), orientedMarginLeft, orientedMarginTop);
   renderStatusBar();
+  if (drawTransientChrome()) {
+    return;
+  }
   fcm->logStats("bw_render");
   const auto tBwRender = millis();
 

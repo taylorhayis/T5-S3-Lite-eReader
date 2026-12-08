@@ -9,11 +9,14 @@
 
 #include <cstddef>
 
+#include <Board.h>
+
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "NetworkModeSelectionActivity.h"
+#include "components/StatusChrome.h"
 #include "WifiSelectionActivity.h"
 #include "activities/network/CalibreConnectActivity.h"
-#include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiRadio.h"
 #include "util/QrUtils.h"
@@ -25,8 +28,13 @@ constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
 constexpr const char* AP_HOSTNAME = "crosspoint";
 constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
-constexpr int QR_CODE_WIDTH = 198;
-constexpr int QR_CODE_HEIGHT = 198;
+constexpr int QR_CODE_WIDTH = 168;
+constexpr int QR_CODE_HEIGHT = 168;
+constexpr int kRadius = 16;
+
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
 
 // DNS server for captive portal (redirects all DNS queries to our IP)
 DNSServer* dnsServer = nullptr;
@@ -352,8 +360,13 @@ void CrossPointWebServerActivity::loop() {
         if ((i & 0x0F) == 0x0F) {
           mappedInput.update();
           if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-            onGoHome();
-            return;
+            if (brightnessOpen) {
+              brightnessOpen = false;
+              requestUpdate();
+            } else {
+              onGoHome();
+              return;
+            }
           }
         }
         if (millis() - sliceStart >= MAX_SLICE_MS) {
@@ -363,127 +376,181 @@ void CrossPointWebServerActivity::loop() {
       lastHandleClientTime = millis();
     }
 
+    if (brightnessOpen) {
+      if (mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+        StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel + 1);
+        requestUpdate();
+      } else if (mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+        StatusChrome::setBrightnessPoint(SETTINGS.backlightLevel - 1);
+        requestUpdate();
+      } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+        StatusChrome::toggleBacklightPower();
+        requestUpdate();
+      }
+    }
+
     // Handle exit on Back button (also check outside loop)
     if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-      onGoHome();
+      if (brightnessOpen) {
+        brightnessOpen = false;
+        requestUpdate();
+      } else {
+        onGoHome();
+      }
       return;
     }
   }
 }
 
-void CrossPointWebServerActivity::render(RenderLock&&) {
-  // Only render our own UI when server is running
-  // Subactivities handle their own rendering
-  if (state == WebServerActivityState::SERVER_RUNNING || state == WebServerActivityState::AP_STARTING) {
-    renderer.clearScreen();
-    const auto& metrics = UITheme::getInstance().getMetrics();
-    const auto pageWidth = renderer.getScreenWidth();
-    const auto pageHeight = renderer.getScreenHeight();
-
-    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                   isApMode ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER), nullptr);
-
-    if (state == WebServerActivityState::SERVER_RUNNING) {
-      GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                        connectedSSID.c_str());
-      renderServerRunning();
-    } else {
-      const auto height = renderer.getLineHeight(UI_10_FONT_ID);
-      const auto top = (pageHeight - height) / 2;
-      renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_STARTING_HOTSPOT));
+bool CrossPointWebServerActivity::onTouchTap(int16_t x, int16_t y) {
+  if (state != WebServerActivityState::SERVER_RUNNING && state != WebServerActivityState::AP_STARTING) return false;
+  const int pageWidth = renderer.getScreenWidth();
+  const int pageHeight = renderer.getScreenHeight();
+  if (brightnessOpen) {
+    const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
+    if (containsPoint(modal.slider, x, y)) {
+      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
+      requestUpdate();
+      return true;
     }
-    renderer.displayBuffer();
+    if (containsPoint(modal.toggle, x, y)) {
+      StatusChrome::toggleBacklightPower();
+      requestUpdate();
+      return true;
+    }
+    if (!containsPoint(modal.card, x, y)) {
+      brightnessOpen = false;
+      requestUpdate();
+    }
+    return true;
   }
+  if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {
+    brightnessOpen = true;
+    requestUpdate();
+    return true;
+  }
+  if (containsPoint(StatusChrome::statusBackButton(renderer), x, y)) {
+    onGoHome();
+    return true;
+  }
+  return true;
+}
+
+void CrossPointWebServerActivity::render(RenderLock&&) {
+  if (state != WebServerActivityState::SERVER_RUNNING && state != WebServerActivityState::AP_STARTING) return;
+
+  const int pageWidth = renderer.getScreenWidth();
+  renderer.clearScreen();
+  StatusChrome::drawBackButton(renderer, StatusChrome::statusBackButton(renderer));
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
+
+  const char* title = isApMode ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER);
+  const int titleY = StatusChrome::contentTop(renderer);
+  renderer.drawText(UI_12_FONT_ID, StatusChrome::kSide, titleY, title, true, EpdFontFamily::BOLD);
+  const int subtitleY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + 4;
+  if (state == WebServerActivityState::AP_STARTING) {
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, subtitleY, tr(STR_STARTING_HOTSPOT));
+  } else {
+    const std::string network =
+        renderer.truncatedText(UI_10_FONT_ID, connectedSSID.c_str(), pageWidth - StatusChrome::kSide * 2 - 40);
+    renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, subtitleY, network.c_str());
+    if (!isApMode) {
+      renderWifiIndicator(pageWidth - StatusChrome::kSide, subtitleY + renderer.getLineHeight(UI_10_FONT_ID));
+    }
+    renderServerRunning();
+  }
+
+  if (brightnessOpen) {
+    StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
+  }
+  renderer.displayBuffer();
 }
 
 void CrossPointWebServerActivity::renderServerRunning() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
+  const int pageWidth = renderer.getScreenWidth();
+  const int cardX = StatusChrome::kSide;
+  const int cardW = pageWidth - StatusChrome::kSide * 2;
+  const int line10 = renderer.getLineHeight(UI_10_FONT_ID);
+  int top = StatusChrome::contentTop(renderer) + renderer.getLineHeight(UI_12_FONT_ID) + 4 + line10 + 16;
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                 isApMode ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER), nullptr);
-  GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                    connectedSSID.c_str());
+  auto drawPanel = [&](const int height) {
+    StatusChrome::drawBlockShadow(renderer, cardX, top, cardW, height, kRadius);
+    renderer.fillRoundedRect(cardX, top, cardW, height, kRadius, Color::White);
+    renderer.drawRoundedRect(cardX, top, cardW, height, 2, kRadius, true);
+  };
 
-  if (!isApMode) {
-    renderWifiIndicator(metrics.topPadding + metrics.headerHeight);
-  }
-
-  int startY = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 2;
-  int height10 = renderer.getLineHeight(UI_10_FONT_ID);
   if (isApMode) {
-    // AP mode display
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_CONNECT_WIFI_HINT), true,
-                      EpdFontFamily::BOLD);
-    startY += height10 + metrics.verticalSpacing * 2;
-
-    // Show QR code for Wifi
+    const int panelH = 18 + line10 + 12 + QR_CODE_HEIGHT + 12 + line10 + 18;
+    drawPanel(panelH);
+    int y = top + 18;
+    const std::string connect = renderer.truncatedText(UI_10_FONT_ID, tr(STR_CONNECT_WIFI_HINT), cardW - 32,
+                                                      EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, cardX + 16, y, connect.c_str(), true, EpdFontFamily::BOLD);
+    y += line10 + 12;
+    const int qrX = cardX + (cardW - QR_CODE_WIDTH) / 2;
     const std::string wifiConfig = std::string("WIFI:S:") + connectedSSID + ";;";
-    const Rect qrBoundsWifi(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
+    QrUtils::drawQrCode(renderer, Rect{qrX, y, QR_CODE_WIDTH, QR_CODE_HEIGHT}, wifiConfig);
+    y += QR_CODE_HEIGHT + 12;
+    const std::string ssid = renderer.truncatedText(UI_10_FONT_ID, connectedSSID.c_str(), cardW - 32);
+    const int ssidW = renderer.getTextWidth(UI_10_FONT_ID, ssid.c_str());
+    renderer.drawText(UI_10_FONT_ID, cardX + (cardW - ssidW) / 2, y, ssid.c_str());
 
-    // Show network name
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      connectedSSID.c_str());
-
-    startY += QR_CODE_HEIGHT + 2 * metrics.verticalSpacing;
-
-    // Show primary URL (hostname)
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_OPEN_URL_HINT), true,
-                      EpdFontFamily::BOLD);
-    startY += height10 + metrics.verticalSpacing * 2;
-
-    std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local/";
-    std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + "/";
-
-    // Show QR code for URL
-    const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
-
-    // Show IP address as fallback
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      hostnameUrl.c_str());
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 100,
-                      ipUrl.c_str());
-  } else {
-    startY += metrics.verticalSpacing * 2;
-
-    // STA mode display (original behavior)
-    // std::string ipInfo = "IP Address: " + connectedIP;
-    renderer.drawCenteredText(UI_10_FONT_ID, startY, tr(STR_OPEN_URL_HINT), true, EpdFontFamily::BOLD);
-    startY += height10;
-    renderer.drawCenteredText(UI_10_FONT_ID, startY, tr(STR_SCAN_QR_HINT), true, EpdFontFamily::BOLD);
-    startY += height10 + metrics.verticalSpacing * 2;
-
-    // Show QR code for URL
-    std::string webInfo = "http://" + connectedIP + "/";
-    const Rect qrBounds((pageWidth - QR_CODE_WIDTH) / 2, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBounds, webInfo);
-    startY += QR_CODE_HEIGHT + metrics.verticalSpacing * 2;
-
-    // Show web server URL prominently
-    renderer.drawCenteredText(UI_10_FONT_ID, startY, webInfo.c_str(), true);
-    startY += height10 + 5;
-
-    // Also show hostname URL
-    std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local/";
-    renderer.drawCenteredText(SMALL_FONT_ID, startY, hostnameUrl.c_str(), true);
+    top += panelH + 14;
+    const std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local/";
+    const std::string ipUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + connectedIP + "/";
+    const int urlPanelH = 18 + line10 + 12 + QR_CODE_HEIGHT + 12 + line10 + 4 + line10 + 18;
+    drawPanel(urlPanelH);
+    y = top + 18;
+    const std::string open = renderer.truncatedText(UI_10_FONT_ID, tr(STR_OPEN_URL_HINT), cardW - 32, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, cardX + 16, y, open.c_str(), true, EpdFontFamily::BOLD);
+    y += line10 + 12;
+    QrUtils::drawQrCode(renderer, Rect{qrX, y, QR_CODE_WIDTH, QR_CODE_HEIGHT}, hostnameUrl);
+    y += QR_CODE_HEIGHT + 12;
+    const std::string host = renderer.truncatedText(UI_10_FONT_ID, hostnameUrl.c_str(), cardW - 32);
+    const int hostW = renderer.getTextWidth(UI_10_FONT_ID, host.c_str());
+    renderer.drawText(UI_10_FONT_ID, cardX + (cardW - hostW) / 2, y, host.c_str(), true, EpdFontFamily::BOLD);
+    y += line10 + 4;
+    const std::string ip = renderer.truncatedText(UI_10_FONT_ID, ipUrl.c_str(), cardW - 32);
+    const int ipW = renderer.getTextWidth(UI_10_FONT_ID, ip.c_str());
+    renderer.drawText(UI_10_FONT_ID, cardX + (cardW - ipW) / 2, y, ip.c_str());
+    return;
   }
 
-  const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const std::string webInfo = "http://" + connectedIP + "/";
+  const std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local/";
+  const int panelH = 18 + line10 + 4 + line10 + 16 + QR_CODE_HEIGHT + 16 + renderer.getLineHeight(UI_12_FONT_ID) + 4 +
+                     line10 + 18;
+  drawPanel(panelH);
+  int y = top + 18;
+  const std::string open = renderer.truncatedText(UI_10_FONT_ID, tr(STR_OPEN_URL_HINT), cardW - 32, EpdFontFamily::BOLD);
+  const int openW = renderer.getTextWidth(UI_10_FONT_ID, open.c_str(), EpdFontFamily::BOLD);
+  renderer.drawText(UI_10_FONT_ID, cardX + (cardW - openW) / 2, y, open.c_str(), true, EpdFontFamily::BOLD);
+  y += line10 + 4;
+  const std::string scan = renderer.truncatedText(UI_10_FONT_ID, tr(STR_SCAN_QR_HINT), cardW - 32);
+  const int scanW = renderer.getTextWidth(UI_10_FONT_ID, scan.c_str());
+  renderer.drawText(UI_10_FONT_ID, cardX + (cardW - scanW) / 2, y, scan.c_str());
+  y += line10 + 16;
+  const int qrX = cardX + (cardW - QR_CODE_WIDTH) / 2;
+  QrUtils::drawQrCode(renderer, Rect{qrX, y, QR_CODE_WIDTH, QR_CODE_HEIGHT}, webInfo);
+  y += QR_CODE_HEIGHT + 16;
+  const std::string url = renderer.truncatedText(UI_12_FONT_ID, webInfo.c_str(), cardW - 32, EpdFontFamily::BOLD);
+  const int urlW = renderer.getTextWidth(UI_12_FONT_ID, url.c_str(), EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, cardX + (cardW - urlW) / 2, y, url.c_str(), true, EpdFontFamily::BOLD);
+  y += renderer.getLineHeight(UI_12_FONT_ID) + 4;
+  const std::string host = renderer.truncatedText(UI_10_FONT_ID, hostnameUrl.c_str(), cardW - 32);
+  const int hostW = renderer.getTextWidth(UI_10_FONT_ID, host.c_str());
+  renderer.drawText(UI_10_FONT_ID, cardX + (cardW - hostW) / 2, y, host.c_str());
 }
 
-void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
+void CrossPointWebServerActivity::renderWifiIndicator(int right, int bottom) const {
   constexpr int BAR_COUNT = 4;
   constexpr int BAR_WIDTH = 4;
   constexpr int BAR_GAP = 2;
   constexpr int ICON_HEIGHT = 14;
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const int iconWidth = BAR_COUNT * BAR_WIDTH + (BAR_COUNT - 1) * BAR_GAP;
-  const int iconRight = renderer.getScreenWidth() - metrics.contentSidePadding;
-  const int iconLeft = iconRight - iconWidth;
-  const int iconBottom = subHeaderTop + metrics.tabBarHeight - metrics.verticalSpacing;
+  const int iconLeft = right - iconWidth;
+  const int iconBottom = bottom;
 
   const bool wifiUp = (WiFi.status() == WL_CONNECTED) && (consecutiveDisconnects == 0);
   if (wifiUp) {
@@ -499,7 +566,7 @@ void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
     }
   } else {
     const int xSize = ICON_HEIGHT;
-    const int x0 = iconRight - xSize;
+    const int x0 = right - xSize;
     const int y0 = iconBottom - xSize;
     renderer.drawLine(x0, y0, x0 + xSize, y0 + xSize, 2, true);
     renderer.drawLine(x0, y0 + xSize, x0 + xSize, y0, 2, true);

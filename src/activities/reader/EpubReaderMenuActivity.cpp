@@ -302,7 +302,7 @@ void EpubReaderMenuActivity::openPickerForSelection() {
       labels.emplace_back(tr(STR_STATE_OFF));
       for (int level = 1; level <= 10; ++level) labels.push_back(std::to_string(level));
       pickerTarget = PickerTarget::Backlight;
-      picker_.open(I18N.get(StrId::STR_BACKLIGHT), std::move(labels), SETTINGS.backlightLevel);
+      picker_.open(I18N.get(StrId::STR_BACKLIGHT), std::move(labels), SETTINGS.appliedBacklightLevel());
       requestUpdate();
     }
     return;
@@ -336,7 +336,7 @@ void EpubReaderMenuActivity::applyPickerChoice(const int index) {
         pendingOrientation = SETTINGS.orientation;
       }
       if (setting.valuePtr == &CrossPointSettings::backlightLevel) {
-        Board::setBacklightLevel(SETTINGS.backlightLevel);
+        Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
       } else {
         settingsChanged = true;
       }
@@ -348,8 +348,12 @@ void EpubReaderMenuActivity::applyPickerChoice(const int index) {
     }
   } else if (pickerTarget == PickerTarget::Backlight) {
     if (index >= 0 && index <= 10) {
-      SETTINGS.backlightLevel = static_cast<uint8_t>(index);
-      Board::setBacklightLevel(SETTINGS.backlightLevel);
+      if (index == 0) {
+        SETTINGS.setBacklightEnabled(false);
+      } else {
+        SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(index));
+      }
+      Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
       SETTINGS.saveToFile();
     }
   }
@@ -406,7 +410,8 @@ void EpubReaderMenuActivity::render(RenderLock&&) {
       } else if (menuItems[index].action == MenuAction::AUTO_PAGE_TURN) {
         value = pageTurnLabels[selectedPageTurnOption];
       } else if (menuItems[index].action == MenuAction::BACKLIGHT) {
-        value = SETTINGS.backlightLevel == 0 ? tr(STR_STATE_OFF) : std::to_string(SETTINGS.backlightLevel);
+        value = SETTINGS.appliedBacklightLevel() == 0 ? tr(STR_STATE_OFF)
+                                                      : std::to_string(SETTINGS.appliedBacklightLevel());
       }
     } else {
       label = settingLabel(readerSettings[index]);

@@ -30,6 +30,7 @@ class FileBrowserActivity final : public Activity {
   ButtonNavigator buttonNavigator;
 
   size_t selectorIndex = 0;
+  bool brightnessOpen = false;
   unsigned long confirmPressedAt = 0;
   bool confirmPressStarted = false;
 
@@ -48,9 +49,7 @@ class FileBrowserActivity final : public Activity {
   // Data loading
   void loadFiles();
   size_t findEntry(const std::string& name) const;
-  bool showsTransferButton() const { return mode == Mode::Books; }
-  Rect transferButtonRect() const;
-  int listContentTop() const;
+  void navigateUp();
   int pageItemCount() const;
 
  public:

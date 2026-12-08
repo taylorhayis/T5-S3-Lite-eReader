@@ -401,7 +401,7 @@ void setup() {
       break;
   }
 
-  Board::setBacklightLevel(SETTINGS.backlightLevel);
+  Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
 
   // Recovery firmware mode: hold left side button (BTN_UP) together with the power button at
   // boot to skip directly to the SD-card firmware update screen. Useful on devices where USB
