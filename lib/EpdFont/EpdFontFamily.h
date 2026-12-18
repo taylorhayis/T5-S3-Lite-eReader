@@ -22,4 +22,5 @@ class EpdFontFamily {
   const EpdFont* boldItalic;
 
   const EpdFont* getFont(Style style) const;
+  const EpdFont* fontOrNull(Style style) const;
 };

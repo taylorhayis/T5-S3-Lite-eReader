@@ -126,6 +126,8 @@ struct TouchPoint {
 class GT911Touch {
  public:
   bool begin();
+  // Stop the controller scanning. INT is held low so deep sleep does not let it wake itself.
+  bool sleep();
   bool readPoint(TouchPoint* point, bool* homeButtonPressed = nullptr);
   bool isAvailable() const { return available; }
 

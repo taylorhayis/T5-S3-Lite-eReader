@@ -114,7 +114,7 @@ bool containsPoint(const Rect& rect, const int x, const int y) {
 }
 
 int cardHeight(const GfxRenderer& renderer) {
-  return kCardPadTop + renderer.getLineHeight(NOTOSANS_18_FONT_ID) + kTitlePillGap + kPillH + kCardPadBottom;
+  return kCardPadTop + renderer.getLineHeight(UI_12_FONT_ID) + kTitlePillGap + kPillH + kCardPadBottom;
 }
 
 struct SettingsLayout {
@@ -210,9 +210,13 @@ void drawRailIcon(GfxRenderer& renderer, const int category, const int cx, const
 std::string rowValue(const RowDef& row, const SettingInfo& sleepSetting) {
   switch (row.kind) {
     case RowKind::Toggle:
+      if (row.toggle == nullptr) return "Off";
       return SETTINGS.*(row.toggle) != 0 ? "On" : "Off";
-    case RowKind::Sleep:
-      return settingCurrentLabel(sleepSetting);
+    case RowKind::Sleep: {
+      static const char* labels[] = {"1 min", "5 min", "10 min", "15 min", "30 min"};
+      const int index = std::clamp<int>(SETTINGS.sleepTimeout, 0, 4);
+      return labels[index];
+    }
     case RowKind::TimeZone: {
       char name[TimeZoneCatalog::kMaxIdLength];
       TimeZoneCatalog::formatDisplayName(SETTINGS.timeZoneId, name, sizeof(name));
@@ -273,28 +277,20 @@ void SettingsActivity::onEnter() {
   categoryIndex = 0;
   rowIndex = 0;
   brightnessOpen = false;
-  sleepSetting = SettingInfo{};
-  for (const auto& setting : getSettingsList()) {
-    if (setting.nameId == StrId::STR_TIME_TO_SLEEP) {
-      sleepSetting = setting;
-      break;
-    }
-  }
   requestUpdate();
 }
 
 void SettingsActivity::onExit() { Activity::onExit(); }
 
 void SettingsActivity::openSleepPicker() {
-  if (!settingUsesChoiceList(sleepSetting)) return;
-  std::vector<std::string> labels;
-  int current = 0;
-  settingChoiceList(sleepSetting, labels, current);
-  picker_.open(settingLabel(sleepSetting), std::move(labels), current);
+  std::vector<std::string> labels = {"1 min", "5 min", "10 min", "15 min", "30 min"};
+  const int current = std::clamp<int>(SETTINGS.sleepTimeout, 0, static_cast<int>(labels.size()) - 1);
+  picker_.open("Time to sleep", std::move(labels), current);
 }
 
 void SettingsActivity::applyPickerChoice(const int index) {
-  if (applySettingChoice(sleepSetting, index)) {
+  if (index >= 0 && index < CrossPointSettings::SLEEP_TIMEOUT_COUNT) {
+    SETTINGS.sleepTimeout = static_cast<uint8_t>(index);
     SETTINGS.saveToFile();
   }
   picker_.close();
@@ -539,17 +535,15 @@ void SettingsActivity::render(RenderLock&&) {
 
     const std::string value = rowValue(row, sleepSetting);
     const char* title = row.labelText != nullptr ? row.labelText : I18N.get(row.label);
-    const std::string shown =
-        renderer.truncatedText(NOTOSANS_18_FONT_ID, title, card.width - 36, EpdFontFamily::BOLD);
-    const int titleH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
+    const std::string shown = renderer.truncatedText(UI_12_FONT_ID, title, card.width - 36, EpdFontFamily::BOLD);
+    const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
     if (value.empty()) {
-      renderer.drawText(NOTOSANS_18_FONT_ID, card.x + 18, card.y + (card.height - titleH) / 2, shown.c_str(), true,
+      renderer.drawText(UI_12_FONT_ID, card.x + 18, card.y + (card.height - titleH) / 2, shown.c_str(), true,
                         EpdFontFamily::BOLD);
     } else {
-      renderer.drawText(NOTOSANS_18_FONT_ID, card.x + 18, card.y + kCardPadTop, shown.c_str(), true,
-                        EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, card.x + 18, card.y + kCardPadTop, shown.c_str(), true, EpdFontFamily::BOLD);
       drawValuePill(renderer, card.x + 18, card.y + kCardPadTop + titleH + kTitlePillGap, card.width - 36, value,
-                    row.kind == RowKind::Toggle && SETTINGS.*(row.toggle) != 0);
+                    row.kind == RowKind::Toggle && row.toggle != nullptr && SETTINGS.*(row.toggle) != 0);
     }
   }
 

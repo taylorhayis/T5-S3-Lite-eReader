@@ -105,9 +105,9 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     return 0;
   }
   const uint8_t lc = lookupKernClass(data->kernLeftClasses, data->kernLeftEntryCount, leftCp);
-  if (lc == 0) return 0;
+  if (lc == 0 || lc > data->kernLeftClassCount) return 0;
   const uint8_t rc = lookupKernClass(data->kernRightClasses, data->kernRightEntryCount, rightCp);
-  if (rc == 0) return 0;
+  if (rc == 0 || rc > data->kernRightClassCount) return 0;
   return data->kernMatrix[(lc - 1) * data->kernRightClassCount + (rc - 1)];
 }
 

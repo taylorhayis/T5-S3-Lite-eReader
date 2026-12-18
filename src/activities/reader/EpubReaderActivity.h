@@ -46,6 +46,9 @@ class EpubReaderActivity final : public Activity {
   bool readingSettingsOpen = false;
   bool bookMenuOpen = false;
   bool brightnessOpen = false;
+  // Clean page kept while a menu or the brightness modal is open, so closing
+  // one does not rebuild and re-rasterize the chapter.
+  uint8_t* pageSnapshot = nullptr;
   int bookMenuIndex = 0;
   OptionSheet bookPicker_;
   bool showNoteSaved = false;
@@ -84,6 +87,9 @@ class EpubReaderActivity final : public Activity {
   void drawReadingHeader();
   void drawBookMenu();
   bool drawTransientChrome();
+  void freePageSnapshot();
+  bool capturePageSnapshot();
+  void restorePageSnapshot();
   void applyOrientation(uint8_t orientation);
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void pageTurn(bool isForwardTurn);

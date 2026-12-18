@@ -11,10 +11,12 @@
 #include <I18n.h>
 #include <JsonSettingsIO.h>
 #include <Logging.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -306,6 +308,7 @@ void EpubReaderActivity::onEnter() {
 
 void EpubReaderActivity::onExit() {
   Activity::onExit();
+  freePageSnapshot();
 
   // Reset orientation back to portrait for the rest of the UI
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
@@ -1125,7 +1128,7 @@ bool EpubReaderActivity::drawTransientChrome() {
     StatusChrome::drawBrightnessModal(
         renderer, StatusChrome::brightnessModal(renderer.getScreenWidth(), renderer.getScreenHeight()));
   }
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   return true;
 }
 
@@ -1251,10 +1254,59 @@ void EpubReaderActivity::pageTurn(bool isForwardTurn) {
   requestUpdate();
 }
 
+void EpubReaderActivity::freePageSnapshot() {
+  if (pageSnapshot) {
+    heap_caps_free(pageSnapshot);
+    pageSnapshot = nullptr;
+  }
+}
+
+bool EpubReaderActivity::capturePageSnapshot() {
+  freePageSnapshot();
+  uint8_t* frameBuffer = renderer.getFrameBuffer();
+  if (!frameBuffer) return false;
+  const size_t bufferSize = renderer.getBufferSize();
+  pageSnapshot = static_cast<uint8_t*>(heap_caps_malloc(bufferSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!pageSnapshot) {
+    pageSnapshot = static_cast<uint8_t*>(malloc(bufferSize));
+  }
+  if (!pageSnapshot) return false;
+  memcpy(pageSnapshot, frameBuffer, bufferSize);
+  return true;
+}
+
+void EpubReaderActivity::restorePageSnapshot() {
+  if (!pageSnapshot) return;
+  uint8_t* frameBuffer = renderer.getFrameBuffer();
+  if (!frameBuffer) return;
+  memcpy(frameBuffer, pageSnapshot, renderer.getBufferSize());
+}
+
 // TODO: Failure handling
 void EpubReaderActivity::render(RenderLock&& lock) {
   if (!epub) {
     return;
+  }
+
+  const bool overlay = readingSettingsOpen || bookMenuOpen || brightnessOpen;
+  if (overlay && section) {
+    // The framebuffer still holds the page from the last render. Keep it and
+    // paint the menu on top instead of laying the chapter out again.
+    if (!pageSnapshot) capturePageSnapshot();
+    if (pageSnapshot) {
+      restorePageSnapshot();
+      renderer.setRenderMode(GfxRenderer::BW);
+      if (drawTransientChrome()) return;
+    }
+  } else if (pageSnapshot && section) {
+    restorePageSnapshot();
+    freePageSnapshot();
+    renderer.setRenderMode(GfxRenderer::BW);
+    if (chromeVisible) drawReadingHeader();
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return;
+  } else if (pageSnapshot) {
+    freePageSnapshot();
   }
 
   // edge case handling for sub-zero spine index

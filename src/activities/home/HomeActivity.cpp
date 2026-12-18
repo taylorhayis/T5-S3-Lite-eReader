@@ -12,6 +12,8 @@
 #include <Utf8.h>
 #include <Xtc.h>
 
+#include <esp_heap_caps.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -34,6 +36,17 @@
 
 namespace {
 constexpr int kSide = 18;
+
+void paintHomeStatus(GfxRenderer& renderer, const int pageWidth) {
+  const int rule = StatusChrome::ruleY(renderer);
+  renderer.fillRect(0, 0, pageWidth, rule + 2, false);
+  char clockLabel[6] = {};
+  if (!SETTINGS.hideClock && halClock.formatTime(clockLabel, sizeof(clockLabel))) {
+    renderer.drawText(UI_12_FONT_ID, kSide, StatusChrome::kStatusY, clockLabel, true, EpdFontFamily::REGULAR);
+  }
+  StatusChrome::drawRightCluster(renderer, pageWidth);
+  StatusChrome::drawRule(renderer, pageWidth);
+}
 constexpr int kCoverW = 148;
 constexpr int kCoverH = 228;
 constexpr int kButtonH = 52;
@@ -397,7 +410,10 @@ bool HomeActivity::storeCoverBuffer() {
   freeCoverBuffer();
 
   const size_t bufferSize = renderer.getBufferSize();
-  coverBuffer = static_cast<uint8_t*>(malloc(bufferSize));
+  coverBuffer = static_cast<uint8_t*>(heap_caps_malloc(bufferSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!coverBuffer) {
+    coverBuffer = static_cast<uint8_t*>(malloc(bufferSize));
+  }
   if (!coverBuffer) {
     return false;
   }
@@ -423,7 +439,7 @@ bool HomeActivity::restoreCoverBuffer() {
 
 void HomeActivity::freeCoverBuffer() {
   if (coverBuffer) {
-    free(coverBuffer);
+    heap_caps_free(coverBuffer);
     coverBuffer = nullptr;
   }
   coverBufferStored = false;
@@ -531,9 +547,25 @@ bool HomeActivity::onTouchTap(int16_t x, int16_t y) {
 
 void HomeActivity::render(RenderLock&&) {
   const int pageWidth = renderer.getScreenWidth();
+
+  // Brightness changes used to rebuild the whole home screen, including cover
+  // decoding. Keep the page that was on screen and only repaint the modal.
+  if (coverBufferStored) {
+    restoreCoverBuffer();
+    paintHomeStatus(renderer, pageWidth);
+    if (brightnessOpen) {
+      StatusChrome::drawBrightnessModal(renderer,
+                                        StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
+    } else {
+      freeCoverBuffer();
+    }
+    renderer.displayBuffer();
+    if (!firstRenderDone) firstRenderDone = true;
+    return;
+  }
+
   const bool hasBook = !recentBooks.empty();
   const bool bookSelected = hasBook && selectorIndex == 0;
-  const int statusY = StatusChrome::kStatusY;
   const int statusLine = renderer.getLineHeight(UI_12_FONT_ID);
   const int cardY = StatusChrome::contentTop(renderer);
   const int bodyHeight =
@@ -563,13 +595,7 @@ void HomeActivity::render(RenderLock&&) {
     }
   }
 
-  char clockLabel[6] = {};
-  if (!SETTINGS.hideClock && halClock.formatTime(clockLabel, sizeof(clockLabel))) {
-    renderer.drawText(UI_12_FONT_ID, kSide, statusY, clockLabel, true, EpdFontFamily::REGULAR);
-  }
-
-  StatusChrome::drawRightCluster(renderer, pageWidth);
-  StatusChrome::drawRule(renderer, pageWidth);
+  paintHomeStatus(renderer, pageWidth);
 
   StatusChrome::drawBlockShadow(renderer, layout.card.x, layout.card.y, layout.card.width, layout.card.height,
                                 kCardRadius);
@@ -694,6 +720,7 @@ void HomeActivity::render(RenderLock&&) {
   }
 
   if (brightnessOpen) {
+    coverBufferStored = storeCoverBuffer();
     StatusChrome::drawBrightnessModal(renderer, StatusChrome::brightnessModal(pageWidth, renderer.getScreenHeight()));
   }
 

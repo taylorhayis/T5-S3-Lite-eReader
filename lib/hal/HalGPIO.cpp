@@ -185,18 +185,21 @@ unsigned long HalGPIO::getHeldTime() const {
   return buttonPressFinish - buttonPressStart;
 }
 
+void HalGPIO::quiesceTouch() { touch.sleep(); }
+
 void HalGPIO::startDeepSleep(bool wakeOnTouch) {
+  (void)wakeOnTouch;
   while (isPressed(BTN_POWER)) {
     delay(50);
     update();
   }
 
+  // Touch is not a wake source. Leave its interrupt driven low so the controller stays asleep.
+  quiesceTouch();
   Board::deinitForSleep();
   pinMode(BoardPins::PowerButton, INPUT_PULLUP);
-  pinMode(BoardPins::TouchInterrupt, INPUT_PULLUP);
-  const bool enableTouchWake = wakeOnTouch && Board::capabilities().hasTouchWake;
-  const uint64_t wakeMask = enableTouchWake ? (POWER_WAKE_MASK | TOUCH_WAKE_MASK) : POWER_WAKE_MASK;
-  LOG_DBG("GPIO", "Entering deep sleep, wakeOnTouch=%d", wakeOnTouch ? 1 : 0);
+  const uint64_t wakeMask = POWER_WAKE_MASK;
+  LOG_DBG("GPIO", "Entering deep sleep, touch wake off");
 #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   esp_deep_sleep_enable_gpio_wakeup(wakeMask, ESP_GPIO_WAKEUP_GPIO_LOW);

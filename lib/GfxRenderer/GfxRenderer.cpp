@@ -1,5 +1,6 @@
 #include "GfxRenderer.h"
 
+#include <Arduino.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
 #include <Logging.h>
@@ -148,6 +149,9 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   }
 
   const EpdFontData* fontData = fontFamily.getData(style);
+  if (!fontData) {
+    return;
+  }
   const bool is2Bit = fontData->is2Bit;
   const uint8_t width = glyph->width;
   const uint8_t height = glyph->height;
@@ -531,8 +535,53 @@ void GfxRenderer::drawRoundedRect(const int x, const int y, const int width, con
 }
 
 void GfxRenderer::fillRect(const int x, const int y, const int width, const int height, const bool state) const {
-  for (int fillY = y; fillY < y + height; fillY++) {
-    drawLine(x, fillY, x + width - 1, fillY, state);
+  if (!frameBuffer || width <= 0 || height <= 0) return;
+  if (fontCacheManager_ && fontCacheManager_->isScanning()) return;
+
+  // Clip in logical coordinates. An unclipped height walks every row even when the
+  // pixels are thrown away, and a settings or backlight redraw can sit there long
+  // enough to starve the idle task and reset the board.
+  int x0 = x;
+  int y0 = y;
+  int x1 = x + width - 1;
+  int y1 = y + height - 1;
+  const int maxX = getScreenWidth() - 1;
+  const int maxY = getScreenHeight() - 1;
+  if (x1 < 0 || y1 < 0 || x0 > maxX || y0 > maxY) return;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > maxX) x1 = maxX;
+  if (y1 > maxY) y1 = maxY;
+
+  // Portrait UI (the home, settings, and reader chrome) maps a logical horizontal
+  // run onto one physical column. Write that column directly so a full card fill
+  // does not pay a function call per pixel.
+  if (orientation == Portrait) {
+    const int limitX = std::min(x1, static_cast<int>(panelHeight) - 1);
+    const int limitY = std::min(y1, static_cast<int>(panelWidth) - 1);
+    if (x0 > limitX || y0 > limitY) return;
+    int rows = 0;
+    for (int ly = y0; ly <= limitY; ++ly, ++rows) {
+      const uint32_t column = static_cast<uint32_t>(ly) >> 3;
+      const uint8_t mask = static_cast<uint8_t>(0x80 >> (ly & 7));
+      for (int lx = x0; lx <= limitX; ++lx) {
+        const int phyY = static_cast<int>(panelHeight) - 1 - lx;
+        uint8_t* pixel = frameBuffer + static_cast<uint32_t>(phyY) * panelWidthBytes + column;
+        if (state) {
+          *pixel &= static_cast<uint8_t>(~mask);
+        } else {
+          *pixel |= mask;
+        }
+      }
+      if ((rows & 47) == 47) vTaskDelay(1);
+    }
+    return;
+  }
+
+  int rows = 0;
+  for (int fillY = y0; fillY <= y1; ++fillY, ++rows) {
+    drawLine(x0, fillY, x1, fillY, state);
+    if ((rows & 47) == 47) vTaskDelay(1);
   }
 }
 
@@ -1244,7 +1293,8 @@ int GfxRenderer::getFontAscenderSize(int fontId) const {
     return 0;
   }
 
-  return fontIt->second.getData(EpdFontFamily::REGULAR)->ascender;
+  const EpdFontData* data = fontIt->second.getData(EpdFontFamily::REGULAR);
+  return data ? data->ascender : 0;
 }
 
 int GfxRenderer::getLineHeight(int fontId) const {
@@ -1255,7 +1305,8 @@ int GfxRenderer::getLineHeight(int fontId) const {
     return 0;
   }
 
-  return fontIt->second.getData(EpdFontFamily::REGULAR)->advanceY;
+  const EpdFontData* data = fontIt->second.getData(EpdFontFamily::REGULAR);
+  return data ? data->advanceY : 0;
 }
 
 int GfxRenderer::getTextHeight(int fontId) const {
@@ -1265,7 +1316,8 @@ int GfxRenderer::getTextHeight(int fontId) const {
     LOG_ERR("GFX", "Font %d not found", fontId);
     return 0;
   }
-  return fontIt->second.getData(EpdFontFamily::REGULAR)->ascender;
+  const EpdFontData* data = fontIt->second.getData(EpdFontFamily::REGULAR);
+  return data ? data->ascender : 0;
 }
 
 void GfxRenderer::drawTextRotated90CW(int fontId, const int x, const int y, const char* text, const bool black,

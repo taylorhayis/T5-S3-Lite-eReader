@@ -1,5 +1,11 @@
 #include "EpdFontFamily.h"
 
+const EpdFont* EpdFontFamily::fontOrNull(const Style style) const {
+  const EpdFont* font = getFont(style);
+  if (!font || !font->data) return nullptr;
+  return font;
+}
+
 const EpdFont* EpdFontFamily::getFont(const Style style) const {
   // Extract font style bits (ignore UNDERLINE bit for font selection)
   const bool hasBold = (style & BOLD) != 0;
@@ -19,19 +25,31 @@ const EpdFont* EpdFontFamily::getFont(const Style style) const {
 }
 
 void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const Style style) const {
-  getFont(style)->getTextDimensions(string, w, h);
+  const EpdFont* font = fontOrNull(style);
+  if (!font) {
+    if (w) *w = 0;
+    if (h) *h = 0;
+    return;
+  }
+  font->getTextDimensions(string, w, h);
 }
 
-const EpdFontData* EpdFontFamily::getData(const Style style) const { return getFont(style)->data; }
+const EpdFontData* EpdFontFamily::getData(const Style style) const {
+  const EpdFont* font = fontOrNull(style);
+  return font ? font->data : nullptr;
+}
 
 const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, const Style style) const {
-  return getFont(style)->getGlyph(cp);
+  const EpdFont* font = fontOrNull(style);
+  return font ? font->getGlyph(cp) : nullptr;
 }
 
 int8_t EpdFontFamily::getKerning(const uint32_t leftCp, const uint32_t rightCp, const Style style) const {
-  return getFont(style)->getKerning(leftCp, rightCp);
+  const EpdFont* font = fontOrNull(style);
+  return font ? font->getKerning(leftCp, rightCp) : 0;
 }
 
 uint32_t EpdFontFamily::applyLigatures(const uint32_t cp, const char*& text, const Style style) const {
-  return getFont(style)->applyLigatures(cp, text);
+  const EpdFont* font = fontOrNull(style);
+  return font ? font->applyLigatures(cp, text) : cp;
 }

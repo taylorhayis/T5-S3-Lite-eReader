@@ -68,6 +68,8 @@ class HalGPIO {
   bool getTouchSwipe(TouchPoint& start, TouchPoint& end) const;
   bool wasTouchHomeButtonPressed() const;
 
+  // Stop the touch controller before sleep or ship mode. It must not keep scanning.
+  void quiesceTouch();
   void startDeepSleep(bool wakeOnTouch = true);
   void verifyPowerButtonWakeup(uint16_t requiredDurationMs, bool shortPressAllowed);
 

@@ -46,78 +46,37 @@ FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts
 EpdFont notoserif14RegularFont(&notoserif_14_regular);
 EpdFont notoserif14BoldFont(&notoserif_14_bold);
 EpdFont notoserif14ItalicFont(&notoserif_14_italic);
-EpdFont notoserif14BoldItalicFont(&notoserif_14_bolditalic);
-EpdFontFamily notoserif14FontFamily(&notoserif14RegularFont, &notoserif14BoldFont, &notoserif14ItalicFont,
-                                    &notoserif14BoldItalicFont);
+EpdFontFamily notoserif14FontFamily(&notoserif14RegularFont, &notoserif14BoldFont, &notoserif14ItalicFont);
 #ifndef OMIT_FONTS
 EpdFont notoserif12RegularFont(&notoserif_12_regular);
 EpdFont notoserif12BoldFont(&notoserif_12_bold);
 EpdFont notoserif12ItalicFont(&notoserif_12_italic);
-EpdFont notoserif12BoldItalicFont(&notoserif_12_bolditalic);
-EpdFontFamily notoserif12FontFamily(&notoserif12RegularFont, &notoserif12BoldFont, &notoserif12ItalicFont,
-                                    &notoserif12BoldItalicFont);
+EpdFontFamily notoserif12FontFamily(&notoserif12RegularFont, &notoserif12BoldFont, &notoserif12ItalicFont);
 EpdFont notoserif16RegularFont(&notoserif_16_regular);
 EpdFont notoserif16BoldFont(&notoserif_16_bold);
 EpdFont notoserif16ItalicFont(&notoserif_16_italic);
-EpdFont notoserif16BoldItalicFont(&notoserif_16_bolditalic);
-EpdFontFamily notoserif16FontFamily(&notoserif16RegularFont, &notoserif16BoldFont, &notoserif16ItalicFont,
-                                    &notoserif16BoldItalicFont);
+EpdFontFamily notoserif16FontFamily(&notoserif16RegularFont, &notoserif16BoldFont, &notoserif16ItalicFont);
 EpdFont notoserif18RegularFont(&notoserif_18_regular);
 EpdFont notoserif18BoldFont(&notoserif_18_bold);
 EpdFont notoserif18ItalicFont(&notoserif_18_italic);
-EpdFont notoserif18BoldItalicFont(&notoserif_18_bolditalic);
-EpdFontFamily notoserif18FontFamily(&notoserif18RegularFont, &notoserif18BoldFont, &notoserif18ItalicFont,
-                                    &notoserif18BoldItalicFont);
+EpdFontFamily notoserif18FontFamily(&notoserif18RegularFont, &notoserif18BoldFont, &notoserif18ItalicFont);
 
 EpdFont notosans12RegularFont(&notosans_12_regular);
 EpdFont notosans12BoldFont(&notosans_12_bold);
 EpdFont notosans12ItalicFont(&notosans_12_italic);
-EpdFont notosans12BoldItalicFont(&notosans_12_bolditalic);
-EpdFontFamily notosans12FontFamily(&notosans12RegularFont, &notosans12BoldFont, &notosans12ItalicFont,
-                                   &notosans12BoldItalicFont);
+EpdFontFamily notosans12FontFamily(&notosans12RegularFont, &notosans12BoldFont, &notosans12ItalicFont);
 EpdFont notosans14RegularFont(&notosans_14_regular);
 EpdFont notosans14BoldFont(&notosans_14_bold);
 EpdFont notosans14ItalicFont(&notosans_14_italic);
-EpdFont notosans14BoldItalicFont(&notosans_14_bolditalic);
-EpdFontFamily notosans14FontFamily(&notosans14RegularFont, &notosans14BoldFont, &notosans14ItalicFont,
-                                   &notosans14BoldItalicFont);
+EpdFontFamily notosans14FontFamily(&notosans14RegularFont, &notosans14BoldFont, &notosans14ItalicFont);
 EpdFont notosans16RegularFont(&notosans_16_regular);
 EpdFont notosans16BoldFont(&notosans_16_bold);
 EpdFont notosans16ItalicFont(&notosans_16_italic);
-EpdFont notosans16BoldItalicFont(&notosans_16_bolditalic);
-EpdFontFamily notosans16FontFamily(&notosans16RegularFont, &notosans16BoldFont, &notosans16ItalicFont,
-                                   &notosans16BoldItalicFont);
+EpdFontFamily notosans16FontFamily(&notosans16RegularFont, &notosans16BoldFont, &notosans16ItalicFont);
 EpdFont notosans18RegularFont(&notosans_18_regular);
 EpdFont notosans18BoldFont(&notosans_18_bold);
 EpdFont notosans18ItalicFont(&notosans_18_italic);
-EpdFont notosans18BoldItalicFont(&notosans_18_bolditalic);
-EpdFontFamily notosans18FontFamily(&notosans18RegularFont, &notosans18BoldFont, &notosans18ItalicFont,
-                                   &notosans18BoldItalicFont);
-
-EpdFont opendyslexic8RegularFont(&opendyslexic_8_regular);
-EpdFont opendyslexic8BoldFont(&opendyslexic_8_bold);
-EpdFont opendyslexic8ItalicFont(&opendyslexic_8_italic);
-EpdFont opendyslexic8BoldItalicFont(&opendyslexic_8_bolditalic);
-EpdFontFamily opendyslexic8FontFamily(&opendyslexic8RegularFont, &opendyslexic8BoldFont, &opendyslexic8ItalicFont,
-                                      &opendyslexic8BoldItalicFont);
-EpdFont opendyslexic10RegularFont(&opendyslexic_10_regular);
-EpdFont opendyslexic10BoldFont(&opendyslexic_10_bold);
-EpdFont opendyslexic10ItalicFont(&opendyslexic_10_italic);
-EpdFont opendyslexic10BoldItalicFont(&opendyslexic_10_bolditalic);
-EpdFontFamily opendyslexic10FontFamily(&opendyslexic10RegularFont, &opendyslexic10BoldFont, &opendyslexic10ItalicFont,
-                                       &opendyslexic10BoldItalicFont);
-EpdFont opendyslexic12RegularFont(&opendyslexic_12_regular);
-EpdFont opendyslexic12BoldFont(&opendyslexic_12_bold);
-EpdFont opendyslexic12ItalicFont(&opendyslexic_12_italic);
-EpdFont opendyslexic12BoldItalicFont(&opendyslexic_12_bolditalic);
-EpdFontFamily opendyslexic12FontFamily(&opendyslexic12RegularFont, &opendyslexic12BoldFont, &opendyslexic12ItalicFont,
-                                       &opendyslexic12BoldItalicFont);
-EpdFont opendyslexic14RegularFont(&opendyslexic_14_regular);
-EpdFont opendyslexic14BoldFont(&opendyslexic_14_bold);
-EpdFont opendyslexic14ItalicFont(&opendyslexic_14_italic);
-EpdFont opendyslexic14BoldItalicFont(&opendyslexic_14_bolditalic);
-EpdFontFamily opendyslexic14FontFamily(&opendyslexic14RegularFont, &opendyslexic14BoldFont, &opendyslexic14ItalicFont,
-                                       &opendyslexic14BoldItalicFont);
+EpdFontFamily notosans18FontFamily(&notosans18RegularFont, &notosans18BoldFont, &notosans18ItalicFont);
 #endif  // OMIT_FONTS
 
 EpdFont smallFont(&notosans_8_regular);
@@ -135,7 +94,7 @@ EpdFontFamily ui12FontFamily(&ui12RegularFont, &ui12BoldFont);
 unsigned long t1 = 0;
 unsigned long t2 = 0;
 constexpr unsigned long kBootConfirmHoldMs = 700;
-constexpr unsigned long kPcaButtonPowerOffHoldMs = 2000;
+constexpr unsigned long kSleepHoldMs = 3000;
 
 // Verify power button press duration on wake-up from deep sleep
 // Pre-condition: isWakeupByPowerButton() == true
@@ -196,7 +155,24 @@ bool shouldSuppressDeepSleepForDebug() {
 #endif
 }
 
+// On battery, open the charger BATFET so the board is actually off. PWR is the charger
+// QON pin: holding it about a second turns the rail back on. The processor cannot see
+// that pin, so it cannot time the wake hold itself. Touch is never a wake source.
+void cutBatteryThenDeepSleep() {
+  gpio.quiesceTouch();
+  if (!gpio.isUsbConnected() && Board::capabilities().hasHardPowerOff) {
+    if (Board::shutdownBatteryPower()) {
+      delay(1500);
+      LOG_DBG("MAIN", "Battery still on after ship mode; deep sleep fallback");
+    } else {
+      LOG_DBG("MAIN", "Ship mode unavailable; deep sleep fallback");
+    }
+  }
+  powerManager.startDeepSleep(gpio, false);
+}
+
 void enterDeepSleepKeepingScreen(bool wakeOnTouch = true) {
+  (void)wakeOnTouch;
   HalPowerManager::Lock powerLock;
   APP_STATE.lastSleepFromReader = APP_STATE.lastSleepFromReader || activityManager.isReaderActivityInStack();
   APP_STATE.saveToFile();
@@ -204,9 +180,9 @@ void enterDeepSleepKeepingScreen(bool wakeOnTouch = true) {
   Board::setBacklightLevel(0);
   halTiltSensor.deepSleep();
   display.deepSleep();
-  LOG_DBG("MAIN", "Entering deep sleep with current screen preserved, wakeOnTouch=%d", wakeOnTouch ? 1 : 0);
+  LOG_DBG("MAIN", "Entering sleep with current screen preserved");
 
-  powerManager.startDeepSleep(gpio, wakeOnTouch);
+  cutBatteryThenDeepSleep();
 }
 
 // Enter deep sleep mode
@@ -217,8 +193,9 @@ void enterDeepSleep() {
     return;
   }
 
-  if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
-    enterDeepSleepKeepingScreen(true);
+  // Keep the current page only when no book is open. Otherwise SleepActivity draws that book's cover.
+  if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST && APP_STATE.openEpubPath.empty()) {
+    enterDeepSleepKeepingScreen(false);
     return;
   }
 
@@ -231,9 +208,9 @@ void enterDeepSleep() {
 
   halTiltSensor.deepSleep();
   display.deepSleep();
-  LOG_DBG("MAIN", "Entering deep sleep");
+  LOG_DBG("MAIN", "Entering sleep");
 
-  powerManager.startDeepSleep(gpio);
+  cutBatteryThenDeepSleep();
 }
 
 void enterPowerOffKeepingScreen(const char* status) {
@@ -243,24 +220,15 @@ void enterPowerOffKeepingScreen(const char* status) {
     APP_STATE.lastSleepFromReader = activityManager.isReaderActivityInStack();
     APP_STATE.saveToFile();
 
-    // KEEP_LAST leaves the current framebuffer as-is. Other modes render a sleep/power-off
-    // screen first because display.deepSleep() also disconnects the SD card
-    // (Board::deinitForSleep), which custom/cover images may need to read.
-    if (SETTINGS.powerOffScreen != CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
+    // KEEP_LAST leaves the current framebuffer as-is when no book is open. An open book
+    // still gets its cover. Render before display.deepSleep(), which disconnects the SD card
+    // (Board::deinitForSleep) that cover images are read from.
+    if (SETTINGS.powerOffScreen != CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST ||
+        !APP_STATE.openEpubPath.empty()) {
       activityManager.goToSleep(/*poweringOff=*/true);
     }
     Board::setBacklightLevel(0);
     display.deepSleep();
-    if (Board::capabilities().hasHardPowerOff) {
-      if (Board::shutdownBatteryPower()) {
-        delay(1500);
-        LOG_DBG("MAIN", "Battery power shutdown returned; falling back to deep sleep");
-      } else {
-        LOG_ERR("MAIN", "Battery power shutdown failed or was rejected; falling back to deep sleep");
-      }
-    } else {
-      LOG_DBG("MAIN", "Hard power-off is unavailable; using deep sleep as power-off");
-    }
   }
 
   enterDeepSleepKeepingScreen(false);
@@ -294,10 +262,6 @@ void setupDisplayAndFonts() {
   renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
-  renderer.insertFont(OPENDYSLEXIC_8_FONT_ID, opendyslexic8FontFamily);
-  renderer.insertFont(OPENDYSLEXIC_10_FONT_ID, opendyslexic10FontFamily);
-  renderer.insertFont(OPENDYSLEXIC_12_FONT_ID, opendyslexic12FontFamily);
-  renderer.insertFont(OPENDYSLEXIC_14_FONT_ID, opendyslexic14FontFamily);
 #endif  // OMIT_FONTS
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
@@ -577,8 +541,8 @@ void loop() {
       queueHardwareButtonTap(isReaderPage ? pcaPageButton : pcaNavButton);
     }
     pcaPowerOffHandled = false;
-  } else if (!pcaPowerOffHandled && gpio.getHeldTime() >= kPcaButtonPowerOffHoldMs) {
-    LOG_DBG("MAIN", "PCA9535 button long press BQ25896 shutdown request");
+  } else if (!pcaPowerOffHandled && gpio.getHeldTime() >= kSleepHoldMs) {
+    LOG_DBG("MAIN", "Side button held %lu ms, entering sleep", kSleepHoldMs);
     pcaPowerOffHandled = true;
     enterPowerOffKeepingScreen("Shutting down...");
     return;

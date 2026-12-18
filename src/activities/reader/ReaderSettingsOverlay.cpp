@@ -65,7 +65,7 @@ bool containsPoint(const Rect& rect, const int x, const int y) {
 }
 
 int cardHeight(const GfxRenderer& renderer) {
-  return kPadTop + renderer.getLineHeight(NOTOSANS_18_FONT_ID) + kTitleGap + kPillH + kPadBottom;
+  return kPadTop + renderer.getLineHeight(UI_12_FONT_ID) + kTitleGap + kPillH + kPadBottom;
 }
 
 struct ModalLayout {
@@ -472,10 +472,9 @@ void ReaderSettingsOverlay::draw(GfxRenderer& renderer) {
     renderer.fillRoundedRect(card.x, card.y, card.width, card.height, kCorner, Color::White);
     renderer.drawRoundedRect(card.x, card.y, card.width, card.height, i == row_ ? 3 : 2, kCorner, true);
     const char* label = setting != nullptr ? settingLabel(*setting) : "";
-    const std::string shown =
-        renderer.truncatedText(NOTOSANS_18_FONT_ID, label, card.width - 28, EpdFontFamily::BOLD);
-    const int titleH = renderer.getLineHeight(NOTOSANS_18_FONT_ID);
-    renderer.drawText(NOTOSANS_18_FONT_ID, card.x + 14, card.y + kPadTop, shown.c_str(), true, EpdFontFamily::BOLD);
+    const std::string shown = renderer.truncatedText(UI_12_FONT_ID, label, card.width - 28, EpdFontFamily::BOLD);
+    const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
+    renderer.drawText(UI_12_FONT_ID, card.x + 14, card.y + kPadTop, shown.c_str(), true, EpdFontFamily::BOLD);
     const std::string value = valueFor(row);
     const bool filled = !row.backlight && setting != nullptr && setting->type == SettingType::TOGGLE &&
                         setting->valuePtr != nullptr && SETTINGS.*(setting->valuePtr) != 0;

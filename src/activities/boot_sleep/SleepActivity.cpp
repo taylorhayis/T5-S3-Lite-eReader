@@ -11,7 +11,6 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
-#include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -19,22 +18,25 @@
 void SleepActivity::onEnter() {
   Activity::onEnter();
 
-  // KEEP_LAST is handled in main before goToSleep(); if we still land here, leave the
-  // framebuffer untouched (do not draw the entering-sleep popup).
-  if (activeScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
+  // KEEP_LAST leaves the framebuffer untouched when nothing is open. An open book
+  // always shows its cover, including on the side-button sleep path.
+  if (APP_STATE.openEpubPath.empty() && activeScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
     return;
   }
 
-  const char* popupText = poweringOff ? tr(STR_SHUTTING_DOWN) : tr(STR_ENTERING_SLEEP);
+  // Home sleep already works because it draws in portrait, in black and white.
+  // Leaving a book must do the same. Applying the reader orientation here and
+  // pushing a popup first updates the panel in the middle of tearing the book
+  // down, which resets the board.
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
-  // Show popup with reader orientation only when going to sleep from reader
-  if (APP_STATE.lastSleepFromReader) {
-    ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-    GUI.drawPopup(renderer, popupText);
-    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-  } else {
-    GUI.drawPopup(renderer, popupText);
+  if (!APP_STATE.openEpubPath.empty()) {
+    return renderCoverSleepScreen();
   }
+
+  const char* popupText = poweringOff ? tr(STR_SHUTTING_DOWN) : tr(STR_ENTERING_SLEEP);
+  GUI.drawPopup(renderer, popupText);
 
   switch (activeScreenMode()) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
@@ -170,7 +172,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
                               "Hold PWR to power on");
   } else {
     renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
-    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 120, "Tap screen to wake");
+    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 120, "Hold PWR to wake");
   }
 
 #ifdef ENABLE_SERIAL_LOG
@@ -186,7 +188,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
     renderer.invertScreen();
   }
 
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
 void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap) const {
@@ -241,7 +243,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap) const {
     renderer.invertScreen();
   }
 
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 
   if (hasGreyscale) {
     if (!renderer.captureGrayscaleBaseBuffer()) {
@@ -362,5 +364,5 @@ void SleepActivity::renderCoverSleepScreen() const {
 
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

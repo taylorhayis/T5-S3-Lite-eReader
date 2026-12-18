@@ -35,6 +35,8 @@ void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal);
 
 void setBrightnessPoint(int level);
 void toggleBacklightPower();
+// Writes the backlight to disk on the main loop, not inside the touch handler.
+void persistBacklightIfDirty();
 
 // Pill used on the left of a top bar. x and y are the pill's top-left.
 Rect backButtonRect(const GfxRenderer& renderer, int x, int y);

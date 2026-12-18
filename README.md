@@ -96,9 +96,9 @@ Do not install the CrossPoint image from LILYGO Spark. That is a different firmw
 | Button | Short press | Long press |
 | --- | --- | --- |
 | BOOT | Up, or previous page | Select. In a book, opens the reading menu |
-| IO48 | Down, or next page | Power off |
+| IO48 | Down, or next page | Sleep. Hold for 3 seconds. On battery this cuts power |
 | HOME | Home | |
-| PWR | Turns the board on. The firmware does not read it while running | |
+| PWR | Hold about a second to turn the board back on after sleep. The processor cannot see this button while it is running | |
 | RST | Hardware reset | |
 
 Settings can swap the two side buttons.

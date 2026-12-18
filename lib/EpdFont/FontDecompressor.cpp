@@ -209,6 +209,18 @@ const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const Ep
   }
 
   uint32_t alignedOff = getAlignedOffset(fontData, groupIndex, glyphIndex);
+  const uint32_t alignedBytes = glyph->width == 0 || glyph->height == 0
+                                    ? 0
+                                    : ((static_cast<uint32_t>(glyph->width) + 3) / 4) * glyph->height;
+  const uint32_t packedBytes = glyph->width == 0 || glyph->height == 0
+                                   ? 0
+                                   : (static_cast<uint32_t>(glyph->width) * glyph->height + 3) / 4;
+  if (packedBytes > glyph->dataLength || alignedOff > hotGroup.size() ||
+      alignedBytes > hotGroup.size() - alignedOff) {
+    LOG_ERR("FDC", "Glyph %u bitmap does not fit its buffer", glyphIndex);
+    stats.getBitmapTimeUs += micros() - tStart;
+    return nullptr;
+  }
   compactSingleGlyph(&hotGroup[alignedOff], hotGlyphBuf.data(), glyph->width, glyph->height);
   stats.getBitmapTimeUs += micros() - tStart;
   return hotGlyphBuf.data();

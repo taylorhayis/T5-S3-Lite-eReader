@@ -16,6 +16,7 @@
 #include "reader/ReaderActivity.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsActivity.h"
+#include "components/StatusChrome.h"
 #include "util/FullScreenMessageActivity.h"
 
 namespace {
@@ -24,7 +25,7 @@ constexpr HalDisplay::RefreshMode kUiPageTransitionRefreshMode = HalDisplay::HAL
 
 void ActivityManager::begin() {
   xTaskCreate(&renderTaskTrampoline, "ActivityManagerRender",
-              12288,             // Stack size
+              32768,             // Stack size. Settings and the reader overlay share this task.
               this,              // Parameters
               1,                 // Priority
               &renderTaskHandle  // Task handle
@@ -40,6 +41,9 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 void ActivityManager::renderTaskLoop() {
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // Let the idle task run before a settings or backlight redraw. Those fills
+    // used to occupy a core long enough for the task watchdog to reset the board.
+    vTaskDelay(1);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
@@ -60,6 +64,7 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+  StatusChrome::persistBacklightIfDirty();
   bool injectedTouchButtonTap = false;
   if (currentActivity) {
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
@@ -258,7 +263,10 @@ void ActivityManager::goToFileTransfer() {
 }
 
 void ActivityManager::goToSettings() {
-  replaceActivity(std::make_unique<SettingsActivity>(renderer, mappedInput), kUiPageTransitionRefreshMode);
+  // Home already refreshes on the fast waveform. The text waveform used for other
+  // page changes is a much longer panel update, and opening settings was resetting
+  // the board before that update finished.
+  replaceActivity(std::make_unique<SettingsActivity>(renderer, mappedInput), HalDisplay::FAST_REFRESH);
 }
 
 void ActivityManager::goToFileBrowser(std::string path) {

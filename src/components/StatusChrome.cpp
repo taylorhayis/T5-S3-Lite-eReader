@@ -129,9 +129,9 @@ void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal) {
 
   renderer.drawCenteredText(UI_12_FONT_ID, modal.card.y + 22, tr(STR_BACKLIGHT), true, EpdFontFamily::BOLD);
   const std::string pointLabel = std::to_string(sliderLevel * 10) + "%";
-  const int pointW = renderer.getTextWidth(NOTOSANS_16_FONT_ID, pointLabel.c_str(), EpdFontFamily::BOLD);
-  renderer.drawText(NOTOSANS_16_FONT_ID, modal.card.x + (modal.card.width - pointW) / 2, modal.card.y + 58,
-                    pointLabel.c_str(), true, EpdFontFamily::BOLD);
+  const int pointW = renderer.getTextWidth(UI_12_FONT_ID, pointLabel.c_str(), EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, modal.card.x + (modal.card.width - pointW) / 2, modal.card.y + 58, pointLabel.c_str(),
+                    true, EpdFontFamily::BOLD);
 
   renderer.fillRoundedRect(modal.slider.x, modal.slider.y, modal.slider.width, modal.slider.height, 16, Color::White);
   const int fillW = std::max(32, modal.slider.width * sliderLevel / 10);
@@ -152,15 +152,23 @@ void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal) {
                     modal.toggle.y + (modal.toggle.height - toggleH) / 2, toggleLabel, !on, EpdFontFamily::BOLD);
 }
 
+bool backlightDirty = false;
+
 void setBrightnessPoint(const int level) {
   SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(level));
   Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
-  SETTINGS.saveToFile();
+  backlightDirty = true;
 }
 
 void toggleBacklightPower() {
   SETTINGS.setBacklightEnabled(SETTINGS.backlightEnabled == 0);
   Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
+  backlightDirty = true;
+}
+
+void persistBacklightIfDirty() {
+  if (!backlightDirty) return;
+  backlightDirty = false;
   SETTINGS.saveToFile();
 }
 

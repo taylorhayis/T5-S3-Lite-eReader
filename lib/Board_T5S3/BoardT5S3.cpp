@@ -9,6 +9,7 @@
 
 #include <SPI.h>
 #include <Wire.h>
+#include <driver/gpio.h>
 
 namespace BoardT5S3 {
 namespace {
@@ -35,7 +36,7 @@ constexpr BoardCapabilities kCapabilities = {
     .hasBacklight = true,
     .hasDetailedBatteryTelemetry = true,
     .hasHardPowerOff = true,
-    .hasTouchWake = true,
+    .hasTouchWake = false,
     .hasTouch = true,
     .hasRtc = true,
 };
@@ -49,6 +50,8 @@ BQ27220 bq27220;
 bool backlightInitialized = false;
 SemaphoreHandle_t i2cMutex = nullptr;
 
+constexpr uint16_t GT911_COMMAND_REG = 0x8040;
+constexpr uint8_t GT911_CMD_SLEEP = 0x05;
 constexpr uint16_t GT911_PRODUCT_ID_REG = 0x8140;
 constexpr uint16_t GT911_STATUS_REG = 0x814E;
 constexpr uint16_t GT911_POINT1_REG = 0x814F;
@@ -272,6 +275,9 @@ void disableGpsLora() {
 }
 
 void begin() {
+  // A previous deep sleep may have frozen the backlight pin low.
+  gpio_hold_dis(static_cast<gpio_num_t>(T5S3_BL_EN));
+  gpio_deep_sleep_hold_dis();
   beginI2C();
   initBacklight();
   setBacklightLevel(0);
@@ -289,6 +295,9 @@ void deinitForSleep() {
   setBacklightLevel(0);
   pinMode(T5S3_BL_EN, OUTPUT);
   digitalWrite(T5S3_BL_EN, LOW);
+  // Hold the driver off across deep sleep. A floating enable pin lights the panel.
+  gpio_hold_en(static_cast<gpio_num_t>(T5S3_BL_EN));
+  gpio_deep_sleep_hold_en();
   disableGpsLora();
   pinMode(T5S3_SD_CS, INPUT);
   pinMode(T5S3_GPS_RXD, INPUT);
@@ -552,7 +561,26 @@ bool GT911Touch::probeAddress(uint8_t addr) {
   return available;
 }
 
+bool GT911Touch::sleep() {
+  if (available) {
+    // 0x05 enters sleep. The chip wakes again if INT is allowed to go high.
+    writeReg8(GT911_COMMAND_REG, GT911_CMD_SLEEP);
+  }
+  available = false;
+  pinMode(T5S3_TOUCH_INT, OUTPUT);
+  digitalWrite(T5S3_TOUCH_INT, LOW);
+  pinMode(T5S3_TOUCH_RST, OUTPUT);
+  digitalWrite(T5S3_TOUCH_RST, HIGH);
+  gpio_hold_en(static_cast<gpio_num_t>(T5S3_TOUCH_INT));
+  gpio_hold_en(static_cast<gpio_num_t>(T5S3_TOUCH_RST));
+  gpio_deep_sleep_hold_en();
+  return true;
+}
+
 bool GT911Touch::begin() {
+  gpio_hold_dis(static_cast<gpio_num_t>(T5S3_TOUCH_INT));
+  gpio_hold_dis(static_cast<gpio_num_t>(T5S3_TOUCH_RST));
+  gpio_deep_sleep_hold_dis();
   resetForAddress(T5S3_GT911_ADDR);
   if (probeAddress(T5S3_GT911_ADDR)) {
     return true;
