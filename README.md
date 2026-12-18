@@ -1,5 +1,23 @@
 # T5-S3 Lite eReader
 
+## CORE FEATURES
+
+**1. Insanely fine backlight control**
+
+The light is 0 to 100. 0 is off. 1 is the first step that actually lights (PWM duty 2 out of 255), 2 is duty 3, and 100 is duty 101. Hold BOOT to toggle it. Reading in the pitch dark with only the slightest backlight is possible.
+
+**2. Deepest sleep**
+
+The device sleeps for 36 hours and comes straight back to the book. Tap RST to wake during that window. After 36 hours it redraws the screen, the charging chip disconnects the battery, and a hold of the power button turns it on. Expect years of standby.
+
+**3. Wifi sync**
+
+Jump on your fav Anna's Archive replacement (RIP Anna) on your iPhone, and then sync the EPUB to your reader via the Wi-Fi network created by your e-reader. No cables needed.
+
+**4. Bigass buttons**
+
+A 4" screen is small, and I've made the UI elements as large as possible.
+
 Firmware for a [LilyGo T5 E-Paper S3 Pro Lite](https://github.com/Xinyuan-LilyGO/T5S3-4.7-e-paper-PRO): ESP32-S3, 960×540 16-gray panel, GT911 touch, warm front light, and a microSD card. The screen is used in portrait, 540×960.
 
 This is a personal English reader, version 1.0.3. The UI, the home screen, and the power behavior are tuned for that one board. It is not a LilyGo product, and it is not the CrossPoint project.
@@ -12,7 +30,7 @@ The photos below are this firmware on the Lite.
 
 <img src="docs/README_img/home.png" width="320" alt="Home screen. A Now Reading card for Golden Son sits above Browse Files, Recent Books, Notes, and Settings.">
 
-The top row is the clock, the front light, and the battery. Tap the sun to change the light.
+The top row is the clock, the front light, and the battery. Tap the sun to change the light. The card is 0 to 100, with − and + on either side of the slider for one step at a time. Hold BOOT anywhere to turn the light off or on without moving the slider.
 
 **Now Reading** shows the cover, title, author, page, a progress bar, the percent through the book, and the chapter. **Continue Reading** opens it.
 
@@ -27,19 +45,18 @@ Under that are four tiles:
 
 <img src="docs/README_img/reading.png" width="320" alt="A page of Golden Son. The footer shows chapter 29, Old Man's Wrath, and 59 percent.">
 
-The page is the text. The footer is the chapter title and the percent through the book.
+The page is the text. The footer is the chapter title and the percent through the book. There is no top bar.
 
-Tap the left third for the previous page and the right third for the next. Tap the middle to bring up the header: the front light, the book menu, and a gear.
-
-The book menu is chapters, footnotes, bookmarks, go to a percent, auto page turn, a screenshot, a QR code for the page, a note, KOReader sync, clear this book's cache, and home.
+Tap the left third for the previous page and the right third for the next. Tap the middle to open the settings card.
 
 ### Reading settings
 
-<img src="docs/README_img/reader-settings.png" width="320" alt="Reading settings over the page. The Screen tab shows Backlight at 0 percent, Display Mode Quality, Orientation Portrait, and Anti-Alias off.">
+<img src="docs/README_img/reader-settings.png" width="320" alt="Reading settings over the page. Tabs run down the left, with the setting cards on the right.">
 
-The gear opens this card on top of the page. Four tabs:
+A tap in the middle of the page opens this card. It starts on **Book**. Five tabs:
 
-- **Screen** — backlight, display mode (Quality, Standard, Fast), orientation, anti-alias.
+- **Book** — backlight, select chapter, go to a percent, save the page as a note, and sleep.
+- **Screen** — display mode (Quality, Standard, Fast), orientation, anti-alias.
 - **Fonts** — the reader font, the system font, and the size. The two fonts are chosen separately, from the faces on the card.
 - **Layout** — line spacing, margin, alignment, and extra space between paragraphs.
 - **Render** — hyphenation, the book's own styles, and whether images are drawn, replaced with a placeholder, or skipped.
@@ -93,12 +110,14 @@ Do not install the CrossPoint image from LILYGO Spark. That is a different firmw
 
 ## Buttons
 
-| Button | Short press | Long press |
+| Button | Short press | Hold |
 | --- | --- | --- |
-| BOOT | Up, or previous page | Select. In a book, opens the reading menu |
-| IO48 | Down, or next page | Sleep. Hold for 3 seconds. On battery this cuts power |
-| HOME | Home | |
-| PWR | Hold about a second to turn the board back on after sleep. The processor cannot see this button while it is running | |
-| RST | Hardware reset | |
+| BOOT | Up, or previous page | About 0.7 seconds toggles the backlight. It does not select a menu item |
+| IO48 | Down, or next page | 3 seconds sleeps. The cover stays up, with a Wake up pill pointing at RST |
+| HOME | Home. The on-screen key at the bottom middle | 3 seconds sleeps |
+| PWR | The processor cannot see this button while the board is running | After the 36-hour sleep, hold about a second. That is the only way back on once the battery is disconnected |
+| RST | During the first 36 hours of sleep, a tap wakes the reader and returns to the book. Also the hardware reset while the board is on | |
+
+Sleep can also be chosen from the Book tab. For the first 36 hours the battery stays connected, so RST works and the book comes back immediately. When that window ends, the screen redraws: Wake up moves down to PWR, and a Deep Sleep pill appears in the middle. Then the battery is disconnected. Plugged into USB, the cut is refused and RST keeps working for another 36 hours.
 
 Settings can swap the two side buttons.

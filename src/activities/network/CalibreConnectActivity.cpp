@@ -23,7 +23,7 @@ bool containsPoint(const Rect& rect, const int x, const int y) {
 }  // namespace
 
 namespace {
-constexpr const char* HOSTNAME = "crosspoint";
+constexpr const char* HOSTNAME = "THereader";
 constexpr int kRadius = 16;
 }  // namespace
 
@@ -203,20 +203,10 @@ bool CalibreConnectActivity::onTouchTap(int16_t x, int16_t y) {
   const int pageHeight = renderer.getScreenHeight();
   if (brightnessOpen) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
-    if (containsPoint(modal.slider, x, y)) {
-      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-      requestUpdate();
-      return true;
-    }
-    if (containsPoint(modal.toggle, x, y)) {
-      StatusChrome::toggleBacklightPower();
-      requestUpdate();
-      return true;
-    }
-    if (!containsPoint(modal.card, x, y)) {
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) {
       brightnessOpen = false;
-      requestUpdate();
     }
+    requestUpdate();
     return true;
   }
   if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {

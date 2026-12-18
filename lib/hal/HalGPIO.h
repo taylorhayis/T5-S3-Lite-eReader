@@ -34,7 +34,10 @@ class HalGPIO {
   TouchPoint touchSwipeStart;
   TouchPoint touchSwipeEnd;
   bool touchHomeButtonEvent = false;
+  bool touchHomeLongEvent = false;
   bool touchHomeButtonHeld = false;
+  bool touchHomeLongFired = false;
+  unsigned long touchHomeDownAt = 0;
   unsigned long lastTouchHomeButtonEventTime = 0;
 
   bool lastUsbConnected = false;
@@ -67,10 +70,15 @@ class HalGPIO {
   // raw portrait-native coordinates. One-shot per release.
   bool getTouchSwipe(TouchPoint& start, TouchPoint& end) const;
   bool wasTouchHomeButtonPressed() const;
+  // True for the frame a 3 second hold of the on-screen home key is reached.
+  bool wasTouchHomeLongPress() const;
 
   // Stop the touch controller before sleep or ship mode. It must not keep scanning.
   void quiesceTouch();
   void startDeepSleep(bool wakeOnTouch = true);
+  // Deep sleep with only a timer wake. Reset still reboots the chip while power is connected.
+  void startTimedDeepSleep(uint64_t wakeAfterUs);
+  bool wokeFromSleepTimer() const;
   void verifyPowerButtonWakeup(uint16_t requiredDurationMs, bool shortPressAllowed);
 
   bool isUsbConnected() const;

@@ -130,7 +130,7 @@ bool GlobalMenuActivity::onTouchTap(int16_t x, int16_t y) {
 void GlobalMenuActivity::activateSelection() {
   if (selectedIndex == BUTTON_BACKLIGHT) {
     // Confirm cycles the shared global backlight level up, wrapping 10 -> 0.
-    applyBacklightLevel(SETTINGS.appliedBacklightLevel() >= 10 ? 0 : SETTINGS.appliedBacklightLevel() + 1);
+    applyBacklightLevel(SETTINGS.appliedBacklightLevel() >= 100 ? 0 : SETTINGS.appliedBacklightLevel() + 1);
     return;
   }
   triggerShutdown();
@@ -141,7 +141,7 @@ void GlobalMenuActivity::applyBacklightLevel(int level) {
     return;
   }
   if (level < 0) level = 0;
-  if (level > 10) level = 10;
+  if (level > 100) level = 100;
   const int applied = SETTINGS.appliedBacklightLevel();
   if (level == applied) {
     return;

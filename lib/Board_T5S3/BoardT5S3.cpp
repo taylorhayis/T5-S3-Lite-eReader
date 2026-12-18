@@ -127,16 +127,15 @@ i2c_master_bus_handle_t i2cMasterBusHandle() { return reinterpret_cast<i2c_maste
 bool applyBq25896Step(bq25896_err_t err) { return BQ25896_SUCCEEDED(err); }
 
 uint8_t backlightDutyForLevel(uint8_t level) {
+  // 0 is off. PWM duty 1 leaves the LED dark, so the first visible step skips it:
+  // setting 1 is duty 2, setting 2 is duty 3, and setting 100 is duty 101.
   if (level == 0) {
     return 0;
   }
-  if (level > 10) {
-    level = 10;
+  if (level > 100) {
+    level = 100;
   }
-
-  const uint32_t levelSquared = static_cast<uint32_t>(level) * static_cast<uint32_t>(level);
-  const uint32_t duty = (levelSquared * 255U + 50U) / 100U;
-  return static_cast<uint8_t>(duty > 255U ? 255U : duty);
+  return static_cast<uint8_t>(level + 1);
 }
 
 bool configureBq25896() {
@@ -443,6 +442,12 @@ bool readButton() {
     return false;
   }
   return !high;
+}
+
+void clearExpanderInterrupt() {
+  uint8_t value = 0;
+  i2cReadReg(T5S3_PCA9535_ADDR, PCA_REG_INPUT0, &value, 1);
+  i2cReadReg(T5S3_PCA9535_ADDR, PCA_REG_INPUT0 + 1, &value, 1);
 }
 
 bool readBQ27220Reg16(uint8_t reg, uint16_t* value) {

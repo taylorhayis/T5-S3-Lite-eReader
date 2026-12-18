@@ -23,9 +23,9 @@
 
 namespace {
 // AP Mode configuration
-constexpr const char* AP_SSID = "CrossPoint-Reader";
+constexpr const char* AP_SSID = "THereader";
 constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
-constexpr const char* AP_HOSTNAME = "crosspoint";
+constexpr const char* AP_HOSTNAME = "THereader";
 constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
 constexpr int QR_CODE_WIDTH = 168;
@@ -408,20 +408,10 @@ bool CrossPointWebServerActivity::onTouchTap(int16_t x, int16_t y) {
   const int pageHeight = renderer.getScreenHeight();
   if (brightnessOpen) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
-    if (containsPoint(modal.slider, x, y)) {
-      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-      requestUpdate();
-      return true;
-    }
-    if (containsPoint(modal.toggle, x, y)) {
-      StatusChrome::toggleBacklightPower();
-      requestUpdate();
-      return true;
-    }
-    if (!containsPoint(modal.card, x, y)) {
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) {
       brightnessOpen = false;
-      requestUpdate();
     }
+    requestUpdate();
     return true;
   }
   if (Board::capabilities().hasBacklight && containsPoint(StatusChrome::backlightHitRect(renderer, pageWidth), x, y)) {

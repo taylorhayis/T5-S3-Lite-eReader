@@ -661,6 +661,14 @@ void HalDisplay::deepSleep() {
   Board::deinitForSleep();
 }
 
+void HalDisplay::wakePanel() {
+  if (!gfx) {
+    return;
+  }
+  gfx->wakeup();
+  gfx->powerSave(false);
+}
+
 uint8_t* HalDisplay::getFrameBuffer() const { return frameBuffer; }
 
 void HalDisplay::copyGrayscaleBuffers(const uint8_t* lsbBuffer, const uint8_t* msbBuffer) {

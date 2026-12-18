@@ -153,6 +153,8 @@ bool JsonSettingsIO::saveSettings(const CrossPointSettings& s, const char* path)
   doc["rtcVariantHint"] = s.rtcVariantHint;
   doc["rtcReferenceEpoch"] = s.rtcReferenceEpoch;
   doc["backlightEnabled"] = s.backlightEnabled;
+  // 1 means backlightLevel is a 0-100 PWM duty, not the older 1-10 step.
+  doc["backlightFine"] = static_cast<uint8_t>(1);
 
   String json;
   serializeJson(doc, json);
@@ -278,10 +280,16 @@ bool JsonSettingsIO::loadSettings(CrossPointSettings& s, const char* json, bool*
   s.rtcReferenceEpoch = doc["rtcReferenceEpoch"] | static_cast<uint32_t>(0);
   s.backlightEnabled =
       clamp(doc["backlightEnabled"] | static_cast<uint8_t>(1), static_cast<uint8_t>(2), static_cast<uint8_t>(1));
-  // Older settings stored 0 in backlightLevel to mean off. Keep a slider position.
-  if (s.backlightLevel == 0) {
-    s.backlightLevel = 2;
-    s.backlightEnabled = 0;
+  // Older files stored a 1-10 step whose label was that step times 10.
+  // A missing backlightFine means those labels should become the new 0-100 duty.
+  if (!(doc["backlightFine"] | 0)) {
+    if (s.backlightLevel == 0) {
+      s.backlightLevel = 20;
+      s.backlightEnabled = 0;
+    } else if (s.backlightLevel <= 10) {
+      s.backlightLevel = static_cast<uint8_t>(s.backlightLevel * 10);
+    }
+    if (needsResave) *needsResave = true;
   }
 
   LOG_DBG("CPS", "Settings loaded from file");

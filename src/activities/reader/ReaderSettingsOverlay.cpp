@@ -19,8 +19,8 @@
 
 namespace {
 
-constexpr int kCategories = 4;
-constexpr int kMaxRows = 4;
+constexpr int kCategories = 5;
+constexpr int kMaxRows = 5;
 constexpr int kCardGap = 12;
 constexpr int kRailGap = 10;
 constexpr int kPadTop = 14;
@@ -29,7 +29,7 @@ constexpr int kPillH = 36;
 constexpr int kPadBottom = 14;
 constexpr int kCorner = 16;
 
-const char* kRailLabels[kCategories] = {"Screen", "Fonts", "Layout", "Render"};
+const char* kRailLabels[kCategories] = {"Book", "Screen", "Fonts", "Layout", "Render"};
 
 struct Slot {
   StrId id;
@@ -38,7 +38,6 @@ struct Slot {
 };
 
 constexpr Slot kScreen[] = {
-    {StrId::STR_BACKLIGHT, "backlightLevel", true},
     {StrId::STR_READER_DISPLAY_MODE, "readerDisplayMode", false},
     {StrId::STR_ORIENTATION, "orientation", false},
     {StrId::STR_TEXT_AA, "textAntiAliasing", false},
@@ -80,12 +79,23 @@ ModalLayout layoutModal(const GfxRenderer& renderer) {
   ModalLayout layout;
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
-  const int rowH = cardHeight(renderer);
-  const int stack = kMaxRows * rowH + (kMaxRows - 1) * kCardGap;
   const int backH = StatusChrome::statusLine(renderer) + 8;
   const int cardW = pageWidth - 36;
   const int cardX = (pageWidth - cardW) / 2;
   const int chromeH = 14 + backH + 16;
+  const int maxCardH = std::max(240, pageHeight - 40);
+  int rowH = cardHeight(renderer);
+  int gap = kCardGap;
+  int stack = kMaxRows * rowH + (kMaxRows - 1) * gap;
+  if (chromeH + stack + 16 > maxCardH) {
+    gap = 8;
+    stack = kMaxRows * rowH + (kMaxRows - 1) * gap;
+  }
+  if (chromeH + stack + 16 > maxCardH) {
+    const int available = maxCardH - chromeH - 16 - (kMaxRows - 1) * gap;
+    rowH = std::max(56, available / kMaxRows);
+    stack = kMaxRows * rowH + (kMaxRows - 1) * gap;
+  }
   const int cardH = chromeH + stack + 16;
   int cardY = 64;
   if (cardY + cardH > pageHeight - 24) {
@@ -103,7 +113,7 @@ ModalLayout layoutModal(const GfxRenderer& renderer) {
   const int rowX = layout.dividerX + 12;
   const int rowW = std::max(40, cardX + cardW - 14 - rowX);
   for (int i = 0; i < kMaxRows; ++i) {
-    layout.rows[i] = Rect{rowX, innerY + i * (rowH + kCardGap), rowW, rowH};
+    layout.rows[i] = Rect{rowX, innerY + i * (rowH + gap), rowW, rowH};
   }
   return layout;
 }
@@ -123,6 +133,11 @@ void drawPill(GfxRenderer& renderer, const int x, const int y, const int maxWidt
   const int textH = renderer.getLineHeight(UI_12_FONT_ID);
   renderer.drawText(UI_12_FONT_ID, x + (width - textW) / 2, y + (kPillH - textH) / 2, shown.c_str(), !filled,
                     EpdFontFamily::BOLD);
+}
+
+void drawBookIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
+  renderer.drawRoundedRect(cx - 9, cy - 11, 18, 22, 2, 3, ink);
+  renderer.drawLine(cx - 3, cy - 11, cx - 3, cy + 10, 2, ink);
 }
 
 void drawScreenIcon(GfxRenderer& renderer, const int cx, const int cy, const bool ink) {
@@ -160,12 +175,15 @@ void drawRailIcon(GfxRenderer& renderer, const int category, const Rect& button,
   const int cy = button.y + button.height / 2 - 10;
   switch (category) {
     case 0:
-      drawScreenIcon(renderer, cx, cy, ink);
+      drawBookIcon(renderer, cx, cy, ink);
       break;
     case 1:
-      drawFontsIcon(renderer, cx, cy, ink);
+      drawScreenIcon(renderer, cx, cy, ink);
       break;
     case 2:
+      drawFontsIcon(renderer, cx, cy, ink);
+      break;
+    case 3:
       drawLayoutIcon(renderer, cx, cy, ink);
       break;
     default:
@@ -176,13 +194,13 @@ void drawRailIcon(GfxRenderer& renderer, const int category, const Rect& button,
 
 const Slot* slotsFor(const int category, int& count) {
   switch (category) {
-    case 0:
+    case 1:
       count = static_cast<int>(sizeof(kScreen) / sizeof(kScreen[0]));
       return kScreen;
-    case 1:
+    case 2:
       count = static_cast<int>(sizeof(kFonts) / sizeof(kFonts[0]));
       return kFonts;
-    case 2:
+    case 3:
       count = static_cast<int>(sizeof(kLayout) / sizeof(kLayout[0]));
       return kLayout;
     default:
@@ -193,9 +211,26 @@ const Slot* slotsFor(const int category, int& count) {
 
 }  // namespace
 
+const char* ReaderSettingsOverlay::bookActionLabel(const RowKind kind) const {
+  switch (kind) {
+    case RowKind::Chapter:
+      return tr(STR_SELECT_CHAPTER);
+    case RowKind::Percent:
+      return tr(STR_GO_TO_PERCENT);
+    case RowKind::Note:
+      return "Save Page to Note";
+    case RowKind::Sleep:
+      return "Sleep";
+    case RowKind::Setting:
+      break;
+  }
+  return "";
+}
+
 void ReaderSettingsOverlay::prepare() {
   changed_ = false;
   close_ = false;
+  command_ = Command::None;
   brightnessOpen_ = false;
   category_ = 0;
   row_ = 0;
@@ -212,6 +247,25 @@ void ReaderSettingsOverlay::prepare() {
 
 void ReaderSettingsOverlay::rebuildRows() {
   rows_.clear();
+  if (category_ == 0) {
+    int backlightIndex = -1;
+    for (int index = 0; index < static_cast<int>(settings_.size()); ++index) {
+      const SettingInfo& setting = settings_[static_cast<size_t>(index)];
+      if (setting.nameId == StrId::STR_BACKLIGHT && setting.key != nullptr &&
+          std::strcmp(setting.key, "backlightLevel") == 0) {
+        backlightIndex = index;
+        break;
+      }
+    }
+    rows_.push_back(Row{backlightIndex, true, RowKind::Setting});
+    rows_.push_back(Row{-1, false, RowKind::Chapter});
+    rows_.push_back(Row{-1, false, RowKind::Percent});
+    rows_.push_back(Row{-1, false, RowKind::Note});
+    rows_.push_back(Row{-1, false, RowKind::Sleep});
+    if (row_ >= static_cast<int>(rows_.size())) row_ = 0;
+    return;
+  }
+
   int count = 0;
   const Slot* slots = slotsFor(category_, count);
   for (int i = 0; i < count && static_cast<int>(rows_.size()) < kMaxRows; ++i) {
@@ -234,6 +288,12 @@ bool ReaderSettingsOverlay::consumeClose() {
   return true;
 }
 
+ReaderSettingsOverlay::Command ReaderSettingsOverlay::consumeCommand() {
+  const Command command = command_;
+  command_ = Command::None;
+  return command;
+}
+
 const SettingInfo* ReaderSettingsOverlay::settingFor(const Row& row) const {
   if (row.settingIndex < 0 || row.settingIndex >= static_cast<int>(settings_.size())) return nullptr;
   return &settings_[static_cast<size_t>(row.settingIndex)];
@@ -241,7 +301,7 @@ const SettingInfo* ReaderSettingsOverlay::settingFor(const Row& row) const {
 
 std::string ReaderSettingsOverlay::valueFor(const Row& row) const {
   if (row.backlight) {
-    return std::to_string(static_cast<int>(SETTINGS.appliedBacklightLevel()) * 10) + "%";
+    return std::to_string(static_cast<int>(SETTINGS.appliedBacklightLevel()));
   }
   const SettingInfo* setting = settingFor(row);
   if (setting == nullptr) return "";
@@ -287,6 +347,26 @@ void ReaderSettingsOverlay::applyPickerChoice(const int index) {
 void ReaderSettingsOverlay::activateRow() {
   if (row_ < 0 || row_ >= static_cast<int>(rows_.size())) return;
   const Row& row = rows_[static_cast<size_t>(row_)];
+  switch (row.kind) {
+    case RowKind::Chapter:
+      command_ = Command::SelectChapter;
+      close_ = true;
+      return;
+    case RowKind::Percent:
+      command_ = Command::GoToPercent;
+      close_ = true;
+      return;
+    case RowKind::Note:
+      command_ = Command::SaveNote;
+      close_ = true;
+      return;
+    case RowKind::Sleep:
+      command_ = Command::Sleep;
+      close_ = true;
+      return;
+    case RowKind::Setting:
+      break;
+  }
   if (row.backlight) {
     brightnessOpen_ = true;
     return;
@@ -371,15 +451,7 @@ bool ReaderSettingsOverlay::onTap(const GfxRenderer& renderer, const int x, cons
   const int pageHeight = renderer.getScreenHeight();
   if (brightnessOpen_) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
-    if (containsPoint(modal.slider, x, y)) {
-      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-      return true;
-    }
-    if (containsPoint(modal.toggle, x, y)) {
-      StatusChrome::toggleBacklightPower();
-      return true;
-    }
-    if (!containsPoint(modal.card, x, y)) brightnessOpen_ = false;
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) brightnessOpen_ = false;
     return true;
   }
 
@@ -471,9 +543,15 @@ void ReaderSettingsOverlay::draw(GfxRenderer& renderer) {
     StatusChrome::drawBlockShadow(renderer, card.x, card.y, card.width, card.height, kCorner);
     renderer.fillRoundedRect(card.x, card.y, card.width, card.height, kCorner, Color::White);
     renderer.drawRoundedRect(card.x, card.y, card.width, card.height, i == row_ ? 3 : 2, kCorner, true);
-    const char* label = setting != nullptr ? settingLabel(*setting) : "";
+    const char* label = row.kind == RowKind::Setting ? (setting != nullptr ? settingLabel(*setting) : "")
+                                                     : bookActionLabel(row.kind);
     const std::string shown = renderer.truncatedText(UI_12_FONT_ID, label, card.width - 28, EpdFontFamily::BOLD);
     const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
+    if (row.kind != RowKind::Setting) {
+      renderer.drawText(UI_12_FONT_ID, card.x + 14, card.y + (card.height - titleH) / 2, shown.c_str(), true,
+                        EpdFontFamily::BOLD);
+      continue;
+    }
     renderer.drawText(UI_12_FONT_ID, card.x + 14, card.y + kPadTop, shown.c_str(), true, EpdFontFamily::BOLD);
     const std::string value = valueFor(row);
     const bool filled = !row.backlight && setting != nullptr && setting->type == SettingType::TOGGLE &&

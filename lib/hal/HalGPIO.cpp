@@ -10,6 +10,7 @@ namespace {
 constexpr uint16_t TOUCH_SWIPE_THRESHOLD = 25;
 constexpr unsigned long TOUCH_RELEASE_GRACE_MS = 300;
 constexpr unsigned long TOUCH_HOME_BUTTON_DEBOUNCE_MS = 40;
+constexpr unsigned long TOUCH_HOME_LONG_PRESS_MS = 3000;
 constexpr uint64_t POWER_WAKE_MASK = 1ULL << BoardPins::PowerButton;
 constexpr uint64_t TOUCH_WAKE_MASK = 1ULL << BoardPins::TouchInterrupt;
 
@@ -32,18 +33,24 @@ void HalGPIO::readTouchState() {
   bool touchHomeButtonPressed = false;
   const bool havePoint = touch.readPoint(&point, &touchHomeButtonPressed);
 
-  // Edge-detect the touch home button: emit a single event on each press (the transition to
-  // pressed) rather than auto-repeating while the finger is held. This lets a quick second tap
-  // register instead of being swallowed by a rate-limit window, so fast double-taps work. A short
-  // debounce guards against contact bounce on the press edge.
+  // A short press is reported on release, so a hold can reach 3 seconds without also going home.
+  // The long-press event fires as soon as the hold crosses the threshold.
   if (touchHomeButtonPressed) {
-    if (!touchHomeButtonHeld && millis() - lastTouchHomeButtonEventTime >= TOUCH_HOME_BUTTON_DEBOUNCE_MS) {
+    if (!touchHomeButtonHeld) {
+      touchHomeDownAt = millis();
+      touchHomeLongFired = false;
+      touchHomeButtonHeld = true;
+    } else if (!touchHomeLongFired && millis() - touchHomeDownAt >= TOUCH_HOME_LONG_PRESS_MS) {
+      touchHomeLongEvent = true;
+      touchHomeLongFired = true;
+    }
+  } else if (touchHomeButtonHeld) {
+    const unsigned long held = millis() - touchHomeDownAt;
+    touchHomeButtonHeld = false;
+    if (!touchHomeLongFired && held >= TOUCH_HOME_BUTTON_DEBOUNCE_MS) {
       touchHomeButtonEvent = true;
       lastTouchHomeButtonEventTime = millis();
     }
-    touchHomeButtonHeld = true;
-  } else {
-    touchHomeButtonHeld = false;
   }
 
   if (!havePoint) {
@@ -104,6 +111,7 @@ void HalGPIO::update() {
   touchTapEvent = false;
   touchSwipeEvent = false;
   touchHomeButtonEvent = false;
+  touchHomeLongEvent = false;
   const uint8_t state = getState();
 
   pressedEvents = 0;
@@ -147,7 +155,9 @@ bool HalGPIO::wasReleased(uint8_t buttonIndex) const { return releasedEvents & b
 
 bool HalGPIO::wasAnyReleased() const { return releasedEvents > 0; }
 
-bool HalGPIO::hadTouchActivity() const { return touchActive || touchTapEvent || touchHomeButtonEvent; }
+bool HalGPIO::hadTouchActivity() const {
+  return touchActive || touchTapEvent || touchHomeButtonEvent || touchHomeLongEvent;
+}
 
 bool HalGPIO::getTouchTap(TouchPoint& point) const {
   if (!touchTapEvent) {
@@ -177,6 +187,8 @@ bool HalGPIO::getTouchSwipe(TouchPoint& start, TouchPoint& end) const {
 }
 
 bool HalGPIO::wasTouchHomeButtonPressed() const { return touchHomeButtonEvent; }
+
+bool HalGPIO::wasTouchHomeLongPress() const { return touchHomeLongEvent; }
 
 unsigned long HalGPIO::getHeldTime() const {
   if (currentState > 0) {
@@ -208,6 +220,17 @@ void HalGPIO::startDeepSleep(bool wakeOnTouch) {
 #endif
   esp_deep_sleep_start();
 }
+
+void HalGPIO::startTimedDeepSleep(uint64_t wakeAfterUs) {
+  LOG_DBG("GPIO", "Timed deep sleep for %llu us", static_cast<unsigned long long>(wakeAfterUs));
+  quiesceTouch();
+  Board::deinitForSleep();
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  esp_sleep_enable_timer_wakeup(wakeAfterUs);
+  esp_deep_sleep_start();
+}
+
+bool HalGPIO::wokeFromSleepTimer() const { return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }
 
 void HalGPIO::verifyPowerButtonWakeup(uint16_t requiredDurationMs, bool shortPressAllowed) {
   if (shortPressAllowed) {

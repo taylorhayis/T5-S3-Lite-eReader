@@ -10,6 +10,13 @@ class SleepActivity final : public Activity {
   explicit SleepActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool poweringOff = false)
       : Activity("Sleep", renderer, mappedInput), poweringOff(poweringOff) {}
   void onEnter() override;
+  // True once the wake hint has been drawn.
+  static bool sleepChromeReady();
+  // The next sleep screen is the 36-hour handoff: "Deep Sleep" in the middle,
+  // and "Wake up" moved down to the power button.
+  static void useDeepSleepChrome();
+  // Draw the wake hint on the current frame and refresh.
+  static void presentSleepingHint(GfxRenderer& renderer);
   bool supportsTouchHomeButton() const override { return false; }
   bool showsHomeTouchButton() const override { return false; }
   bool supportsGlobalMenu() const override { return false; }

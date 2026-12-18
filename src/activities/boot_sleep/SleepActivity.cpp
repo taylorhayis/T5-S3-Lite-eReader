@@ -15,14 +15,107 @@
 #include "fontIds.h"
 #include "images/Logo120.h"
 
+namespace {
+
+bool sleepHintDrawn = false;
+bool deepSleepChrome = false;
+
+void drawArrow(GfxRenderer& renderer, int tipX, int tipY, int length, int halfHeight, bool pointRight) {
+  for (int i = 0; i <= length; ++i) {
+    const int fromTip = pointRight ? (length - i) : i;
+    const int half = halfHeight * fromTip / length;
+    const int x = pointRight ? (tipX - length + i) : tipX + i;
+    if (half > 0) {
+      renderer.fillRect(x, tipY - half, 1, half * 2, true);
+    }
+  }
+}
+
+void drawLabeledPill(GfxRenderer& renderer, const char* label, int pillX, int pillY, int pillWidth, int pillHeight) {
+  const int textWidth = renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD);
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.fillRoundedRect(pillX, pillY, pillWidth, pillHeight, pillHeight / 2, Color::Black);
+  renderer.drawText(UI_12_FONT_ID, pillX + (pillWidth - textWidth) / 2, pillY + (pillHeight - lineHeight) / 2, label,
+                    false, EpdFontFamily::BOLD);
+}
+
+void measurePill(GfxRenderer& renderer, const char* label, int& pillWidth, int& pillHeight) {
+  const int textWidth = renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD);
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  pillWidth = textWidth + 32;
+  pillHeight = lineHeight + 16;
+}
+
+void drawCenterPill(GfxRenderer& renderer, const char* label) {
+  int pillWidth = 0;
+  int pillHeight = 0;
+  measurePill(renderer, label, pillWidth, pillHeight);
+  const int screenWidth = renderer.getScreenWidth();
+  const int screenHeight = renderer.getScreenHeight();
+  const int pillX = (screenWidth - pillWidth) / 2;
+  const int pillY = (screenHeight - pillHeight) / 2;
+  renderer.fillRoundedRect(pillX - 6, pillY - 6, pillWidth + 12, pillHeight + 12, (pillHeight + 12) / 2, Color::White);
+  drawLabeledPill(renderer, label, pillX, pillY, pillWidth, pillHeight);
+}
+
+// physicalCenterY is the button height on the unflipped panel. The power and reset
+// buttons are on the right; a 180° flip mirrors the pill so it stays next to them.
+void drawWakePill(GfxRenderer& renderer, int physicalCenterY) {
+  const char* label = "Wake up";
+  int pillWidth = 0;
+  int pillHeight = 0;
+  measurePill(renderer, label, pillWidth, pillHeight);
+  const int screenWidth = renderer.getScreenWidth();
+  const int screenHeight = renderer.getScreenHeight();
+  const bool flipped = SETTINGS.flipUi != 0;
+  const bool pointRight = !flipped;
+  const int arrowLength = 16;
+  const int margin = 8;
+  const int gap = 6;
+
+  int pillY = (flipped ? (screenHeight - physicalCenterY) : physicalCenterY) - pillHeight / 2;
+  if (pillY < 8) pillY = 8;
+  if (pillY + pillHeight > screenHeight - 8) pillY = screenHeight - 8 - pillHeight;
+
+  const int tipX = pointRight ? (screenWidth - margin) : margin;
+  const int pillX = pointRight ? (tipX - arrowLength - gap - pillWidth) : (tipX + arrowLength + gap);
+  int plateLeft = pillX < tipX ? pillX : tipX;
+  int plateRight = (pillX + pillWidth) > tipX ? (pillX + pillWidth) : tipX;
+  plateLeft -= 6;
+  plateRight += 6;
+  const int plateY = pillY - 6;
+  const int plateHeight = pillHeight + 12;
+  renderer.fillRoundedRect(plateLeft, plateY, plateRight - plateLeft, plateHeight, plateHeight / 2, Color::White);
+  drawLabeledPill(renderer, label, pillX, pillY, pillWidth, pillHeight);
+  drawArrow(renderer, tipX, pillY + pillHeight / 2, arrowLength, pillHeight / 3, pointRight);
+}
+
+}  // namespace
+
+bool SleepActivity::sleepChromeReady() { return sleepHintDrawn; }
+
+void SleepActivity::useDeepSleepChrome() { deepSleepChrome = true; }
+
+void SleepActivity::presentSleepingHint(GfxRenderer& renderer) {
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  const int height = renderer.getScreenHeight();
+  const int powerY = height - height / 4;
+  if (deepSleepChrome) {
+    drawCenterPill(renderer, "Deep Sleep");
+    drawWakePill(renderer, powerY);
+  } else {
+    // Reset sits on the same side as power, about an eighth of the screen higher.
+    drawWakePill(renderer, powerY - height / 8);
+  }
+  sleepHintDrawn = true;
+  deepSleepChrome = false;
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
 void SleepActivity::onEnter() {
   Activity::onEnter();
-
-  // KEEP_LAST leaves the framebuffer untouched when nothing is open. An open book
-  // always shows its cover, including on the side-button sleep path.
-  if (APP_STATE.openEpubPath.empty() && activeScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
-    return;
-  }
+  sleepHintDrawn = false;
 
   // Home sleep already works because it draws in portrait, in black and white.
   // Leaving a book must do the same. Applying the reader orientation here and
@@ -30,6 +123,12 @@ void SleepActivity::onEnter() {
   // down, which resets the board.
   renderer.setRenderMode(GfxRenderer::BW);
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+
+  // KEEP_LAST leaves the page in place when nothing is open, then adds the wake hint.
+  if (APP_STATE.openEpubPath.empty() && activeScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::KEEP_LAST) {
+    presentSleepingHint(renderer);
+    return;
+  }
 
   if (!APP_STATE.openEpubPath.empty()) {
     return renderCoverSleepScreen();
@@ -167,13 +266,6 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.clearScreen();
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
-  if (poweringOff) {
-    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95,
-                              "Hold PWR to power on");
-  } else {
-    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
-    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 120, "Hold PWR to wake");
-  }
 
 #ifdef ENABLE_SERIAL_LOG
   // Debug-only: surface why a Cover sleep screen fell back to the default logo,
@@ -188,7 +280,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
     renderer.invertScreen();
   }
 
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  presentSleepingHint(renderer);
 }
 
 void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap) const {
@@ -243,29 +335,10 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap) const {
     renderer.invertScreen();
   }
 
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-
-  if (hasGreyscale) {
-    if (!renderer.captureGrayscaleBaseBuffer()) {
-      LOG_ERR("SLP", "Failed to capture BW cover for grayscale rendering");
-      return;
-    }
-
-    bitmap.rewindToData();
-    renderer.clearScreen(0x00);
-    renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-    renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY);
-    renderer.copyGrayscaleLsbBuffers();
-
-    bitmap.rewindToData();
-    renderer.clearScreen(0x00);
-    renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-    renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY);
-    renderer.copyGrayscaleMsbBuffers();
-
-    renderer.displayGrayBuffer(HalDisplay::FULL_REFRESH);
-    renderer.setRenderMode(GfxRenderer::BW);
-  }
+  // The wake hint is drawn on the black-and-white cover. A grayscale refresh
+  // would replace that frame and take the hint with it.
+  (void)hasGreyscale;
+  presentSleepingHint(renderer);
 }
 
 void SleepActivity::renderCoverSleepScreen() const {
@@ -364,5 +437,5 @@ void SleepActivity::renderCoverSleepScreen() const {
 
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  presentSleepingHint(renderer);
 }

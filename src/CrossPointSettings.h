@@ -174,9 +174,9 @@ class CrossPointSettings {
   uint8_t sleepScreen = DARK;
   // Power off screen settings (same options/modes as sleepScreen)
   uint8_t powerOffScreen = DARK;
-  // Front-light slider position, 1-10. Turning the light off does not move this.
-  // A stored 0 is the old "off" value and is migrated on load.
-  uint8_t backlightLevel = 2;
+  // Front-light level, 0-100. 0 is off. A level of 1 is PWM duty 2, because
+  // duty 1 leaves the LED dark. 100 is the software maximum (duty 101).
+  uint8_t backlightLevel = 20;
   // 0 = light off at the current slider position, 1 = light on at backlightLevel.
   uint8_t backlightEnabled = 1;
   // Sleep screen cover mode settings
@@ -289,15 +289,15 @@ class CrossPointSettings {
 
   // Move the slider and turn the light on at that point.
   void rememberBacklightSlider(uint8_t level) {
-    if (level < 1) level = 1;
-    if (level > 10) level = 10;
+    if (level > 100) level = 100;
     backlightLevel = level;
-    backlightEnabled = 1;
+    backlightEnabled = level == 0 ? 0 : 1;
   }
 
   // Turn the light on or off without moving the slider.
   void setBacklightEnabled(bool on) {
-    if (backlightLevel < 1 || backlightLevel > 10) backlightLevel = 2;
+    if (backlightLevel > 100) backlightLevel = 20;
+    if (on && backlightLevel == 0) backlightLevel = 1;
     backlightEnabled = on ? 1 : 0;
   }
 

@@ -25,6 +25,8 @@ Rect backlightHitRect(const GfxRenderer& renderer, int pageWidth);
 
 struct BrightnessModal {
   Rect card;
+  Rect minus;
+  Rect plus;
   Rect slider;
   Rect toggle;
 };
@@ -32,6 +34,9 @@ struct BrightnessModal {
 BrightnessModal brightnessModal(int pageWidth, int pageHeight);
 int sliderLevelForTap(const Rect& slider, int x);
 void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal);
+// Handles the slider, the + and - buttons, and the on/off switch.
+// Returns false when the tap is outside the card.
+bool handleBrightnessModalTap(const BrightnessModal& modal, int x, int y);
 
 void setBrightnessPoint(int level);
 void toggleBacklightPower();

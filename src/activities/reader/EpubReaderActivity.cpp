@@ -31,6 +31,7 @@
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
+#include "PowerControl.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
 #include "ReaderUtils.h"
@@ -75,7 +76,8 @@ enum class BookAction : uint8_t {
   SaveNote,
   Sync,
   DeleteCache,
-  GoHome
+  GoHome,
+  Sleep
 };
 
 const char* bookActionLabel(const BookAction action) {
@@ -104,6 +106,8 @@ const char* bookActionLabel(const BookAction action) {
       return tr(STR_DELETE_CACHE);
     case BookAction::GoHome:
       return tr(STR_GO_HOME_BUTTON);
+    case BookAction::Sleep:
+      return "Sleep";
   }
   return "";
 }
@@ -122,6 +126,7 @@ std::vector<BookAction> bookActions(const bool hasFootnotes, const bool hasBookm
   actions.push_back(BookAction::Sync);
   actions.push_back(BookAction::DeleteCache);
   actions.push_back(BookAction::GoHome);
+  actions.push_back(BookAction::Sleep);
   return actions;
 }
 
@@ -149,6 +154,7 @@ EpubReaderMenuActivity::MenuAction menuActionFor(const BookAction action) {
       return EpubReaderMenuActivity::MenuAction::GO_HOME;
     case BookAction::AutoTurn:
     case BookAction::SaveNote:
+    case BookAction::Sleep:
       break;
   }
   return EpubReaderMenuActivity::MenuAction::GO_HOME;
@@ -384,7 +390,11 @@ void EpubReaderActivity::loop() {
 
   if (readingSettingsOpen) {
     if (readingSettings_.loop(mappedInput)) requestUpdate();
-    if (readingSettings_.consumeClose()) closeReadingSettings();
+    if (readingSettings_.consumeClose()) {
+      const auto command = readingSettings_.consumeCommand();
+      closeReadingSettings();
+      applyReadingCommand(command);
+    }
     return;
   }
 
@@ -432,28 +442,11 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  if (chromeVisible) {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      openReadingSettings();
-    } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      chromeVisible = false;
-      requestUpdate();
-    } else {
-      const auto turn = ReaderUtils::detectPageTurn(mappedInput);
-      if (turn.prev || turn.next) {
-        chromeVisible = false;
-        requestUpdate();
-      }
-    }
-    return;
-  }
-
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (ignoreNextConfirmRelease) {
       ignoreNextConfirmRelease = false;
     } else {
-      chromeVisible = true;
-      requestUpdate();
+      openReadingSettings();
     }
   }
 
@@ -575,14 +568,7 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
   const int pageHeight = renderer.getScreenHeight();
   if (brightnessOpen) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(width, pageHeight);
-    if (x >= modal.slider.x && x < modal.slider.x + modal.slider.width && y >= modal.slider.y &&
-        y < modal.slider.y + modal.slider.height) {
-      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-    } else if (x >= modal.toggle.x && x < modal.toggle.x + modal.toggle.width && y >= modal.toggle.y &&
-               y < modal.toggle.y + modal.toggle.height) {
-      StatusChrome::toggleBacklightPower();
-    } else if (x < modal.card.x || x >= modal.card.x + modal.card.width || y < modal.card.y ||
-               y >= modal.card.y + modal.card.height) {
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) {
       brightnessOpen = false;
     }
     requestUpdate();
@@ -592,7 +578,9 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
   if (readingSettingsOpen) {
     readingSettings_.onTap(renderer, x, y);
     if (readingSettings_.consumeClose()) {
+      const auto command = readingSettings_.consumeCommand();
       closeReadingSettings();
+      applyReadingCommand(command);
     } else {
       requestUpdate();
     }
@@ -651,33 +639,6 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
     return true;
   }
 
-  if (chromeVisible) {
-    if (y < StatusChrome::contentTop(renderer)) {
-      const ReadingHeaderButtons buttons = readingHeaderButtons(renderer, width);
-      if (x >= buttons.gear.x && x < buttons.gear.x + buttons.gear.width && y >= buttons.gear.y &&
-          y < buttons.gear.y + buttons.gear.height) {
-        openReadingSettings();
-        return true;
-      }
-      if (x >= buttons.book.x && x < buttons.book.x + buttons.book.width && y >= buttons.book.y &&
-          y < buttons.book.y + buttons.book.height) {
-        openBookMenu();
-        return true;
-      }
-      const Rect backlight = StatusChrome::backlightHitRect(renderer, width);
-      if (Board::capabilities().hasBacklight && x >= backlight.x && x < backlight.x + backlight.width &&
-          y >= backlight.y && y < backlight.y + backlight.height) {
-        brightnessOpen = true;
-        requestUpdate();
-        return true;
-      }
-      return true;
-    }
-    chromeVisible = false;
-    requestUpdate();
-    return true;
-  }
-
   if (x < width / 3) {
     if (ReaderUtils::isPageTurnInputBlocked()) {
       return true;
@@ -697,8 +658,7 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
       requestUpdate();
     }
   } else {
-    chromeVisible = true;
-    requestUpdate();
+    openReadingSettings();
   }
   return true;
 }
@@ -994,6 +954,11 @@ void EpubReaderActivity::activateBookRow() {
   const auto actions = bookActions(!currentPageFootnotes.empty(), !cachedBookmarks.empty());
   if (bookMenuIndex < 0 || bookMenuIndex >= static_cast<int>(actions.size())) return;
   const BookAction action = actions[static_cast<size_t>(bookMenuIndex)];
+  if (action == BookAction::Sleep) {
+    closeBookMenu(false);
+    requestShutdown();
+    return;
+  }
   if (action == BookAction::AutoTurn) {
     const char* labels[] = {tr(STR_STATE_OFF), "1", "3", "6", "12"};
     int current = 0;
@@ -1019,7 +984,7 @@ void EpubReaderActivity::closeReadingSettings() {
   const bool changed = readingSettings_.readerSettingsChanged();
   const uint8_t orientationNow = SETTINGS.orientation;
   readingSettingsOpen = false;
-  chromeVisible = true;
+  chromeVisible = false;
   brightnessOpen = false;
   if (orientationNow != orientationWhenSettingsOpened) {
     SETTINGS.orientation = orientationWhenSettingsOpened;
@@ -1034,6 +999,25 @@ void EpubReaderActivity::closeReadingSettings() {
     section.reset();
   }
   requestUpdate();
+}
+
+void EpubReaderActivity::applyReadingCommand(const ReaderSettingsOverlay::Command command) {
+  switch (command) {
+    case ReaderSettingsOverlay::Command::SelectChapter:
+      onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER);
+      break;
+    case ReaderSettingsOverlay::Command::GoToPercent:
+      onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT);
+      break;
+    case ReaderSettingsOverlay::Command::SaveNote:
+      savePageAsNote();
+      break;
+    case ReaderSettingsOverlay::Command::Sleep:
+      requestShutdown();
+      break;
+    case ReaderSettingsOverlay::Command::None:
+      break;
+  }
 }
 
 void EpubReaderActivity::drawReadingHeader() {
@@ -1116,13 +1100,11 @@ void EpubReaderActivity::drawBookMenu() {
 }
 
 bool EpubReaderActivity::drawTransientChrome() {
-  if (!chromeVisible && !readingSettingsOpen && !bookMenuOpen && !brightnessOpen) return false;
+  if (!readingSettingsOpen && !bookMenuOpen && !brightnessOpen) return false;
   if (bookMenuOpen) {
     drawBookMenu();
   } else if (readingSettingsOpen) {
     readingSettings_.draw(renderer);
-  } else if (chromeVisible) {
-    drawReadingHeader();
   }
   if (brightnessOpen && !readingSettingsOpen) {
     StatusChrome::drawBrightnessModal(
@@ -1302,7 +1284,6 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     restorePageSnapshot();
     freePageSnapshot();
     renderer.setRenderMode(GfxRenderer::BW);
-    if (chromeVisible) drawReadingHeader();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   } else if (pageSnapshot) {

@@ -300,9 +300,10 @@ void EpubReaderMenuActivity::openPickerForSelection() {
       std::vector<std::string> labels;
       labels.reserve(11);
       labels.emplace_back(tr(STR_STATE_OFF));
-      for (int level = 1; level <= 10; ++level) labels.push_back(std::to_string(level));
+      for (int level = 10; level <= 100; level += 10) labels.push_back(std::to_string(level));
       pickerTarget = PickerTarget::Backlight;
-      picker_.open(I18N.get(StrId::STR_BACKLIGHT), std::move(labels), SETTINGS.appliedBacklightLevel());
+      picker_.open(I18N.get(StrId::STR_BACKLIGHT), std::move(labels),
+                   std::min(10, SETTINGS.appliedBacklightLevel() / 10));
       requestUpdate();
     }
     return;
@@ -351,7 +352,7 @@ void EpubReaderMenuActivity::applyPickerChoice(const int index) {
       if (index == 0) {
         SETTINGS.setBacklightEnabled(false);
       } else {
-        SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(index));
+        SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(index * 10));
       }
       Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
       SETTINGS.saveToFile();

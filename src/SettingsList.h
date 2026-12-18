@@ -81,7 +81,7 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   static const std::vector<SettingInfo> baseList = [] {
     std::vector<SettingInfo> v = {
         // --- Display ---
-        SettingInfo::Value(StrId::STR_BACKLIGHT, &CrossPointSettings::backlightLevel, {0, 10, 1}, "backlightLevel",
+        SettingInfo::Value(StrId::STR_BACKLIGHT, &CrossPointSettings::backlightLevel, {0, 100, 1}, "backlightLevel",
                            StrId::STR_CAT_DISPLAY),
         SettingInfo::Enum(StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen,
                           {StrId::STR_DARK, StrId::STR_LIGHT, StrId::STR_CUSTOM, StrId::STR_COVER, StrId::STR_NONE_OPT,

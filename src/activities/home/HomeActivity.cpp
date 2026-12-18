@@ -502,18 +502,10 @@ bool HomeActivity::onTouchTap(int16_t x, int16_t y) {
   const int statusLine = renderer.getLineHeight(UI_12_FONT_ID);
   if (brightnessOpen) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
-    if (containsPoint(modal.slider, x, y)) {
-      setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-      return true;
-    }
-    if (containsPoint(modal.toggle, x, y)) {
-      toggleBacklightPower();
-      return true;
-    }
-    if (!containsPoint(modal.card, x, y)) {
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) {
       brightnessOpen = false;
-      requestUpdate();
     }
+    requestUpdate();
     return true;
   }
 

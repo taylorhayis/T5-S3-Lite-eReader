@@ -80,6 +80,7 @@ class EpubReaderActivity final : public Activity {
   void openReaderMenu();
   void openReadingSettings();
   void closeReadingSettings();
+  void applyReadingCommand(ReaderSettingsOverlay::Command command);
   void openBookMenu();
   void closeBookMenu(bool restoreChrome);
   void activateBookRow();

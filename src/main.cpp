@@ -29,7 +29,9 @@
 #include "SdCardFontSystem.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/SleepActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#include "components/StatusChrome.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/ButtonNavigator.h"
@@ -93,7 +95,7 @@ EpdFontFamily ui12FontFamily(&ui12RegularFont, &ui12BoldFont);
 // measurement of power button press duration calibration value
 unsigned long t1 = 0;
 unsigned long t2 = 0;
-constexpr unsigned long kBootConfirmHoldMs = 700;
+constexpr unsigned long kBootBacklightHoldMs = 700;
 constexpr unsigned long kSleepHoldMs = 3000;
 
 // Verify power button press duration on wake-up from deep sleep
@@ -155,20 +157,15 @@ bool shouldSuppressDeepSleepForDebug() {
 #endif
 }
 
-// On battery, open the charger BATFET so the board is actually off. PWR is the charger
-// QON pin: holding it about a second turns the rail back on. The processor cannot see
-// that pin, so it cannot time the wake hold itself. Touch is never a wake source.
-void cutBatteryThenDeepSleep() {
-  gpio.quiesceTouch();
-  if (!gpio.isUsbConnected() && Board::capabilities().hasHardPowerOff) {
-    if (Board::shutdownBatteryPower()) {
-      delay(1500);
-      LOG_DBG("MAIN", "Battery still on after ship mode; deep sleep fallback");
-    } else {
-      LOG_DBG("MAIN", "Ship mode unavailable; deep sleep fallback");
-    }
-  }
-  powerManager.startDeepSleep(gpio, false);
+// 36 hours, in microseconds. Reset wakes the chip for this whole window because the
+// battery is still connected. When the timer fires, the reader redraws and disconnects it.
+constexpr uint64_t kSoftSleepUs = 36ULL * 60ULL * 60ULL * 1000000ULL;
+
+void sleepUntilReset() {
+  Board::setBacklightLevel(0);
+  halTiltSensor.deepSleep();
+  display.deepSleep();
+  gpio.startTimedDeepSleep(kSoftSleepUs);
 }
 
 void enterDeepSleepKeepingScreen(bool wakeOnTouch = true) {
@@ -177,12 +174,12 @@ void enterDeepSleepKeepingScreen(bool wakeOnTouch = true) {
   APP_STATE.lastSleepFromReader = APP_STATE.lastSleepFromReader || activityManager.isReaderActivityInStack();
   APP_STATE.saveToFile();
 
-  Board::setBacklightLevel(0);
-  halTiltSensor.deepSleep();
-  display.deepSleep();
+  if (!SleepActivity::sleepChromeReady()) {
+    SleepActivity::presentSleepingHint(renderer);
+  }
   LOG_DBG("MAIN", "Entering sleep with current screen preserved");
 
-  cutBatteryThenDeepSleep();
+  sleepUntilReset();
 }
 
 // Enter deep sleep mode
@@ -204,13 +201,9 @@ void enterDeepSleep() {
   APP_STATE.saveToFile();
 
   activityManager.goToSleep();
-  Board::setBacklightLevel(0);
-
-  halTiltSensor.deepSleep();
-  display.deepSleep();
   LOG_DBG("MAIN", "Entering sleep");
 
-  cutBatteryThenDeepSleep();
+  sleepUntilReset();
 }
 
 void enterPowerOffKeepingScreen(const char* status) {
@@ -227,8 +220,6 @@ void enterPowerOffKeepingScreen(const char* status) {
         !APP_STATE.openEpubPath.empty()) {
       activityManager.goToSleep(/*poweringOff=*/true);
     }
-    Board::setBacklightLevel(0);
-    display.deepSleep();
   }
 
   enterDeepSleepKeepingScreen(false);
@@ -393,6 +384,26 @@ void setup() {
 
   APP_STATE.loadFromFile();
   RECENT_BOOKS.loadFromFile();
+
+  // The 36-hour timer woke the chip. On battery, replace the reset hint with the
+  // deep-sleep hint and disconnect the battery. On USB the cut is refused, so leave
+  // the reset hint on the panel and wait another 36 hours.
+  if (gpio.wokeFromSleepTimer()) {
+    LOG_INF("MAIN", "36 hour sleep elapsed");
+    if (!gpio.isUsbConnected()) {
+      SleepActivity::useDeepSleepChrome();
+      activityManager.goToSleep();
+      Board::setBacklightLevel(0);
+      halTiltSensor.deepSleep();
+      display.deepSleep();
+      gpio.quiesceTouch();
+      if (Board::shutdownBatteryPower()) {
+        delay(2000);
+      }
+    }
+    sleepUntilReset();
+  }
+
   const bool resumeReaderOnBoot = shouldResumeReaderOnBoot();
   const auto prepareStartupRefresh = [](HalDisplay::RefreshMode refreshMode) {
     display.suppressInitialFullRefresh();
@@ -435,7 +446,13 @@ void loop() {
   gpio.update();
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
 
-  // Handle a shutdown requested by an activity (e.g. the reader menu Shut Down button).
+  if (gpio.wasTouchHomeLongPress()) {
+    LOG_DBG("MAIN", "Home button held, entering sleep");
+    enterPowerOffKeepingScreen("");
+    return;
+  }
+
+  // Handle a shutdown requested by an activity (e.g. the reader menu Sleep button).
   if (g_shutdownRequested) {
     g_shutdownRequested = false;
     enterPowerOffKeepingScreen("");
@@ -519,10 +536,11 @@ void loop() {
 
   static bool powerButtonLongPressHandled = false;
   if (gpio.isPressed(HalGPIO::BTN_POWER)) {
-    if (!powerButtonLongPressHandled && gpio.getHeldTime() >= kBootConfirmHoldMs) {
-      LOG_DBG("MAIN", "BOOT long press mapped to Confirm");
+    if (!powerButtonLongPressHandled && gpio.getHeldTime() >= kBootBacklightHoldMs) {
+      LOG_DBG("MAIN", "BOOT held, toggling backlight");
       powerButtonLongPressHandled = true;
-      queueHardwareButtonTap(MappedInputManager::Button::Confirm);
+      StatusChrome::toggleBacklightPower();
+      activityManager.requestUpdate();
     }
   } else {
     if (gpio.wasReleased(HalGPIO::BTN_POWER) && !powerButtonLongPressHandled) {

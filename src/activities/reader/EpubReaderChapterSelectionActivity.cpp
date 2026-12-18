@@ -178,20 +178,10 @@ bool EpubReaderChapterSelectionActivity::onTouchTap(const int16_t x, const int16
   const int pageHeight = renderer.getScreenHeight();
   if (brightnessOpen) {
     const StatusChrome::BrightnessModal modal = StatusChrome::brightnessModal(pageWidth, pageHeight);
-    if (containsPoint(modal.slider, x, y)) {
-      StatusChrome::setBrightnessPoint(StatusChrome::sliderLevelForTap(modal.slider, x));
-      requestUpdate();
-      return true;
-    }
-    if (containsPoint(modal.toggle, x, y)) {
-      StatusChrome::toggleBacklightPower();
-      requestUpdate();
-      return true;
-    }
-    if (!containsPoint(modal.card, x, y)) {
+    if (!StatusChrome::handleBrightnessModalTap(modal, x, y)) {
       brightnessOpen = false;
-      requestUpdate();
     }
+    requestUpdate();
     return true;
   }
 

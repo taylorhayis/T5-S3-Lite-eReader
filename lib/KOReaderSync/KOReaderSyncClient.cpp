@@ -20,9 +20,9 @@ int KOReaderSyncClient::lastHttpCode = 0;
 #endif
 
 namespace {
-// Device identifier for CrossPoint reader
-constexpr char DEVICE_NAME[] = "CrossPoint";
-constexpr char DEVICE_ID[] = "crosspoint-reader";
+// Name reported to the KOReader sync server and shown on other devices.
+constexpr char DEVICE_NAME[] = "THereader";
+constexpr char DEVICE_ID[] = "THereader";
 
 // Small TLS buffers to fit in ESP32-C3's limited heap (~46KB free after WiFi).
 // KOSync payloads are tiny JSON (<1KB), so 2KB buffers are sufficient.

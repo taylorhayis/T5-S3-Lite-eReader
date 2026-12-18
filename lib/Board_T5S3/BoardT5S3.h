@@ -110,6 +110,8 @@ bool readPca9535Pin(uint8_t pin, bool* high);
 bool writePca9535Pin(uint8_t pin, bool high);
 bool setPca9535PinMode(uint8_t pin, uint8_t mode);
 bool readButton();
+// Reading both input ports releases the expander interrupt.
+void clearExpanderInterrupt();
 
 bool readBQ27220Reg16(uint8_t reg, uint16_t* value);
 bool readBQ25896Reg8(uint8_t reg, uint8_t* value);

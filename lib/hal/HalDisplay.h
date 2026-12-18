@@ -70,6 +70,8 @@ class HalDisplay {
 
   // Power management
   void deepSleep();
+  // Bring the panel rails back after deepSleep() without rebuilding the display.
+  void wakePanel();
 
   // Access to frame buffer
   uint8_t* getFrameBuffer() const;

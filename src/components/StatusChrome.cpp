@@ -53,7 +53,7 @@ int contentTop(const GfxRenderer& renderer) { return ruleY(renderer) + 16; }
 
 void drawRightCluster(GfxRenderer& renderer, const int pageWidth) {
   const int statusLineHeight = statusLine(renderer);
-  const int brightness = std::clamp(static_cast<int>(SETTINGS.appliedBacklightLevel()) * 10, 0, 100);
+  const int brightness = std::clamp(static_cast<int>(SETTINGS.appliedBacklightLevel()), 0, 100);
   const std::string brightnessLabel = std::to_string(brightness) + "%";
   const bool showBattery = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   const int batteryPercent = powerManager.getBatteryPercentage();
@@ -83,7 +83,7 @@ void drawRule(GfxRenderer& renderer, const int pageWidth) {
 }
 
 Rect backlightHitRect(const GfxRenderer& renderer, const int pageWidth) {
-  const int brightness = std::clamp(static_cast<int>(SETTINGS.appliedBacklightLevel()) * 10, 0, 100);
+  const int brightness = std::clamp(static_cast<int>(SETTINGS.appliedBacklightLevel()), 0, 100);
   const std::string brightnessLabel = std::to_string(brightness) + "%";
   const bool showBattery = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   int cursorX = pageWidth - kSide;
@@ -107,36 +107,83 @@ BrightnessModal brightnessModal(const int pageWidth, const int pageHeight) {
   const int width = std::min(pageWidth - 48, 440);
   const int height = 292;
   modal.card = Rect{(pageWidth - width) / 2, (pageHeight - height) / 2, width, height};
-  modal.slider = Rect{modal.card.x + 28, modal.card.y + 118, modal.card.width - 56, 48};
+  constexpr int button = 44;
+  constexpr int gap = 8;
+  const int rowY = modal.card.y + 118;
+  modal.minus = Rect{modal.card.x + 16, rowY, button, 48};
+  modal.plus = Rect{modal.card.x + modal.card.width - 16 - button, rowY, button, 48};
+  const int sliderX = modal.minus.x + button + gap;
+  modal.slider = Rect{sliderX, rowY, modal.plus.x - gap - sliderX, 48};
   modal.toggle = Rect{modal.card.x + 28, modal.card.y + modal.card.height - 28 - 56, modal.card.width - 56, 56};
   return modal;
 }
 
 int sliderLevelForTap(const Rect& slider, const int x) {
-  if (slider.width <= 0) return 1;
+  if (slider.width <= 1) return 0;
   int rel = x - slider.x;
   if (rel < 0) rel = 0;
   if (rel >= slider.width) rel = slider.width - 1;
-  return std::clamp(1 + rel * 10 / slider.width, 1, 10);
+  return std::clamp((rel * 100 + slider.width / 2) / slider.width, 0, 100);
+}
+
+namespace {
+
+bool containsPoint(const Rect& rect, const int x, const int y) {
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+void drawStepButton(GfxRenderer& renderer, const Rect& button, const char* label) {
+  renderer.fillRoundedRect(button.x, button.y, button.width, button.height, button.height / 2, Color::White);
+  renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 2, button.height / 2, true);
+  const int textW = renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD);
+  const int textH = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawText(UI_12_FONT_ID, button.x + (button.width - textW) / 2, button.y + (button.height - textH) / 2, label,
+                    true, EpdFontFamily::BOLD);
+}
+
+}  // namespace
+
+bool handleBrightnessModalTap(const BrightnessModal& modal, const int x, const int y) {
+  if (containsPoint(modal.minus, x, y)) {
+    setBrightnessPoint(static_cast<int>(SETTINGS.backlightLevel) - 1);
+    return true;
+  }
+  if (containsPoint(modal.plus, x, y)) {
+    setBrightnessPoint(static_cast<int>(SETTINGS.backlightLevel) + 1);
+    return true;
+  }
+  if (containsPoint(modal.slider, x, y)) {
+    setBrightnessPoint(sliderLevelForTap(modal.slider, x));
+    return true;
+  }
+  if (containsPoint(modal.toggle, x, y)) {
+    toggleBacklightPower();
+    return true;
+  }
+  return containsPoint(modal.card, x, y);
 }
 
 void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal) {
-  const int sliderLevel = std::clamp(static_cast<int>(SETTINGS.backlightLevel), 1, 10);
+  const int sliderLevel = std::clamp(static_cast<int>(SETTINGS.backlightLevel), 0, 100);
   const bool on = SETTINGS.backlightEnabled != 0;
   drawBlockShadow(renderer, modal.card.x, modal.card.y, modal.card.width, modal.card.height, 20);
   renderer.fillRoundedRect(modal.card.x, modal.card.y, modal.card.width, modal.card.height, 20, Color::White);
   renderer.drawRoundedRect(modal.card.x, modal.card.y, modal.card.width, modal.card.height, 3, 20, true);
 
   renderer.drawCenteredText(UI_12_FONT_ID, modal.card.y + 22, tr(STR_BACKLIGHT), true, EpdFontFamily::BOLD);
-  const std::string pointLabel = std::to_string(sliderLevel * 10) + "%";
+  const std::string pointLabel = std::to_string(sliderLevel);
   const int pointW = renderer.getTextWidth(UI_12_FONT_ID, pointLabel.c_str(), EpdFontFamily::BOLD);
   renderer.drawText(UI_12_FONT_ID, modal.card.x + (modal.card.width - pointW) / 2, modal.card.y + 58, pointLabel.c_str(),
                     true, EpdFontFamily::BOLD);
 
+  drawStepButton(renderer, modal.minus, "-");
+  drawStepButton(renderer, modal.plus, "+");
   renderer.fillRoundedRect(modal.slider.x, modal.slider.y, modal.slider.width, modal.slider.height, 16, Color::White);
-  const int fillW = std::max(32, modal.slider.width * sliderLevel / 10);
-  renderer.fillRoundedRect(modal.slider.x, modal.slider.y, std::min(fillW, modal.slider.width), modal.slider.height, 16,
-                           Color::Black);
+  const int fillW = modal.slider.width * sliderLevel / 100;
+  if (fillW > 0) {
+    renderer.fillRoundedRect(modal.slider.x, modal.slider.y, std::min(fillW, modal.slider.width), modal.slider.height,
+                             16, Color::Black);
+  }
   renderer.drawRoundedRect(modal.slider.x, modal.slider.y, modal.slider.width, modal.slider.height, 2, 16, true);
 
   if (on) {
@@ -155,7 +202,8 @@ void drawBrightnessModal(GfxRenderer& renderer, const BrightnessModal& modal) {
 bool backlightDirty = false;
 
 void setBrightnessPoint(const int level) {
-  SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(level));
+  const int clamped = std::clamp(level, 0, 100);
+  SETTINGS.rememberBacklightSlider(static_cast<uint8_t>(clamped));
   Board::setBacklightLevel(SETTINGS.appliedBacklightLevel());
   backlightDirty = true;
 }
