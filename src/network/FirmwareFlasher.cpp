@@ -4,6 +4,7 @@
 #include <Board.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <esp_task_wdt.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_spi_flash.h>
@@ -27,6 +28,13 @@ constexpr size_t SHA_TRAILER = 32;
 constexpr uint8_t CHECKSUM_SEED = 0xEF;
 constexpr size_t HEADER_SIZE = 24;
 constexpr size_t SEG_HEADER_SIZE = 8;
+
+// Image checks run inside one loop() call. The task watchdog panics after 5s
+// if the idle task cannot run, and delay(0) does not schedule it.
+void keepFlashWatchdogAlive() {
+  esp_task_wdt_reset();
+  delay(1);
+}
 }  // namespace
 
 const char* resultName(Result r) {
@@ -69,13 +77,12 @@ const char* resultName(Result r) {
 
 namespace {
 bool containsBoardMarker(HalFile& file, const char* marker) {
-  constexpr size_t MARKER_SCAN_CHUNK = 256;
   const size_t markerLength = marker == nullptr ? 0 : strlen(marker);
   if (markerLength == 0 || !file.seekSet(0)) {
     return false;
   }
 
-  uint8_t buffer[MARKER_SCAN_CHUNK];
+  uint8_t buffer[CHUNK];
   size_t matched = 0;
   while (file.available()) {
     const int read = file.read(buffer, sizeof(buffer));
@@ -91,6 +98,7 @@ bool containsBoardMarker(HalFile& file, const char* marker) {
         matched = buffer[i] == static_cast<uint8_t>(marker[0]) ? 1 : 0;
       }
     }
+    keepFlashWatchdogAlive();
   }
   return false;
 }
@@ -111,6 +119,7 @@ Result feedHashAndChecksum(HalFile& file, size_t length, uint8_t* xorAccum, mbed
       *xorAccum = acc;
     }
     remaining -= want;
+    keepFlashWatchdogAlive();
   }
   return Result::OK;
 }
@@ -263,13 +272,35 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
   return Result::OK;
 }
 
-Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated) {
-  // Resolve destination first so we can size-check during validation. The full image-integrity
-  // pass below verifies header, segment table, XOR checksum and SHA256 trailer end-to-end before
-  // we touch otadata, so a truncated/corrupted .bin can never become the next boot target.
-  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+namespace {
+
+const esp_partition_t* appSlotPartition() {
+  return esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+}
+
+bool slotMatchesFile(const esp_partition_t* dest, HalFile& file, size_t firmwareSize) {
+  if (!dest || firmwareSize == 0 || firmwareSize > dest->size) return false;
+  auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK]);
+  auto slot = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK]);
+  if (!buffer || !slot) return false;
+  if (!file.seek(0)) return false;
+  size_t pos = 0;
+  while (pos < firmwareSize) {
+    const size_t want = std::min(CHUNK, firmwareSize - pos);
+    const int read = file.read(buffer.get(), want);
+    if (read <= 0 || static_cast<size_t>(read) != want) return false;
+    if (esp_partition_read(dest, pos, slot.get(), want) != ESP_OK) return false;
+    if (memcmp(buffer.get(), slot.get(), want) != 0) return false;
+    pos += want;
+    keepFlashWatchdogAlive();
+  }
+  return true;
+}
+
+Result writeImageToPartition(const esp_partition_t* dest, const char* sdPath, ProgressCb onProgress, void* ctx,
+                             bool alreadyValidated, bool switchBoot) {
   if (!dest) {
-    LOG_ERR("FLASH", "no next-update partition");
+    LOG_ERR("FLASH", "no destination partition");
     return Result::NO_PARTITION;
   }
 
@@ -334,15 +365,59 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
     }
     streamPos += want;
     if (onProgress) onProgress(streamPos, firmwareSize, ctx);
-    delay(1);
+    keepFlashWatchdogAlive();
   }
   file.close();
 
-  if (!ota_boot::switchTo(dest)) {
+  if (switchBoot && !ota_boot::switchTo(dest)) {
     LOG_ERR("FLASH", "otadata switch failed");
     return Result::OTADATA_FAIL;
   }
   return Result::OK;
+}
+
+}  // namespace
+
+Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated) {
+  // Resolve destination first so we can size-check during validation. The full image-integrity
+  // pass below verifies header, segment table, XOR checksum and SHA256 trailer end-to-end before
+  // we touch otadata, so a truncated/corrupted .bin can never become the next boot target.
+  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+  if (!dest) {
+    LOG_ERR("FLASH", "no next-update partition");
+    return Result::NO_PARTITION;
+  }
+  return writeImageToPartition(dest, sdPath, onProgress, ctx, alreadyValidated, true);
+}
+
+Result installAppSlotFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx) {
+  const esp_partition_t* dest = appSlotPartition();
+  if (!dest) {
+    LOG_ERR("FLASH", "slot 1 partition missing");
+    return Result::NO_PARTITION;
+  }
+
+  HalFile file;
+  if (Storage.openFileForRead("FLASH", sdPath, file) && file) {
+    const size_t firmwareSize = file.fileSize();
+    if (slotMatchesFile(dest, file, firmwareSize)) {
+      file.close();
+      LOG_INF("FLASH", "slot 1 already holds %s", sdPath);
+      if (onProgress) onProgress(firmwareSize, firmwareSize, ctx);
+      return Result::OK;
+    }
+    file.close();
+  }
+
+  return writeImageToPartition(dest, sdPath, onProgress, ctx, false, false);
+}
+
+bool appSlotHasImage() {
+  const esp_partition_t* dest = appSlotPartition();
+  if (!dest) return false;
+  uint8_t magic = 0;
+  if (esp_partition_read(dest, 0, &magic, 1) != ESP_OK) return false;
+  return magic == ESP_IMAGE_MAGIC;
 }
 
 }  // namespace firmware_flash

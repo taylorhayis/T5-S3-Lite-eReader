@@ -271,6 +271,8 @@ class CrossPointSettings {
   uint8_t imageRendering = IMAGES_DISPLAY;
   // Tilt-based page turning. Hidden when the active board has no tilt sensor.
   uint8_t tiltPageTurn = TILT_OFF;
+  // Bluetooth page-turner remote support (1 = enabled while reading).
+  uint8_t blePageTurn = 0;
   // Language setting (Language enum index, default 0 = EN)
   uint8_t language = 0;
   // Migration flag: older firmware treated RTC as local wall-clock time.

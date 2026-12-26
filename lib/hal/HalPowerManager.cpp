@@ -16,13 +16,20 @@ void HalPowerManager::begin() {
   assert(modeMutex != nullptr);
 }
 
+void HalPowerManager::setIdleHold(bool held) {
+  idleHold = held;
+  if (held) {
+    setPowerSaving(false);
+  }
+}
+
 void HalPowerManager::setPowerSaving(bool enabled) {
   if (normalFreq <= 0) {
     return;
   }
 
   auto wifiMode = WiFi.getMode();
-  if (wifiMode != WIFI_MODE_NULL) {
+  if (wifiMode != WIFI_MODE_NULL || idleHold) {
     enabled = false;
   }
 

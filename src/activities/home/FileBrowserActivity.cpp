@@ -198,6 +198,13 @@ int FileBrowserActivity::pageItemCount() const {
 }
 
 void FileBrowserActivity::navigateUp() {
+  if (mode == Mode::PickApp && (basepath == "/apps" || basepath == "/apps/")) {
+    ActivityResult res;
+    res.isCancelled = true;
+    setResult(std::move(res));
+    finish();
+    return;
+  }
   if (basepath != "/") {
     const std::string oldPath = basepath;
     basepath.replace(basepath.find_last_of('/'), std::string::npos, "");
@@ -208,7 +215,7 @@ void FileBrowserActivity::navigateUp() {
     const std::string dirName = oldPath.substr(pos + 1) + "/";
     selectorIndex = findEntry(dirName);
     requestUpdate();
-  } else if (mode == Mode::PickFirmware) {
+  } else if (mode == Mode::PickFirmware || mode == Mode::PickApp) {
     ActivityResult res;
     res.isCancelled = true;
     setResult(std::move(res));
@@ -239,8 +246,8 @@ void FileBrowserActivity::loadFiles() {
       files.emplace_back(std::string(name) + "/");
     } else {
       std::string_view filename{name};
-      if (mode == Mode::PickFirmware) {
-        // Firmware picker: only show .bin files.
+      if (mode == Mode::PickFirmware || mode == Mode::PickApp) {
+        // Firmware and app pickers only show .bin files.
         if (FsHelpers::checkFileExtension(filename, ".bin")) {
           files.emplace_back(filename);
         }
@@ -308,7 +315,7 @@ void FileBrowserActivity::openSelectedEntry() {
   const bool isDirectory = (entry.back() == '/');
 
   // Firmware picker: select file -> return path; navigate into directories normally.
-  if (mode == Mode::PickFirmware && !isDirectory) {
+  if ((mode == Mode::PickFirmware || mode == Mode::PickApp) && !isDirectory) {
     std::string cleanBasePath = basepath;
     if (cleanBasePath.back() != '/') cleanBasePath += "/";
     ActivityResult res{FilePathResult{cleanBasePath + entry}};
@@ -725,7 +732,9 @@ void FileBrowserActivity::render(RenderLock&&) {
 
   std::string folderName = (mode == Mode::PickFirmware)
                                ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
-                               : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
+                               : (mode == Mode::PickApp)
+                                     ? std::string("Apps")
+                                     : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
   const int pages = files.empty() ? 1 : (static_cast<int>(files.size()) + pageItems - 1) / pageItems;
   const int page = files.empty() ? 1 : static_cast<int>(selectorIndex / static_cast<size_t>(pageItems)) + 1;
   const std::string pageLabel = pages > 1 ? std::to_string(page) + " / " + std::to_string(pages) : std::string();
@@ -765,14 +774,15 @@ void FileBrowserActivity::render(RenderLock&&) {
   }
 
   if (files.empty()) {
-    const char* emptyMsg = (mode == Mode::PickFirmware) ? tr(STR_NO_BIN_FILES) : tr(STR_NO_FILES_FOUND);
+    const char* emptyMsg = (mode == Mode::PickFirmware || mode == Mode::PickApp) ? tr(STR_NO_BIN_FILES) : tr(STR_NO_FILES_FOUND);
     renderer.drawText(UI_10_FONT_ID, StatusChrome::kSide, layout.listTop, emptyMsg);
   } else {
     for (size_t i = pageStartIndex; i < pageEndIndex; ++i) {
       const int row = static_cast<int>(i - pageStartIndex);
       int iconSize = 32;
       const uint8_t* icon = iconForEntry(files[i], iconSize);
-      drawBrowserCard(renderer, fileCardRect(layout, row), i == selectorIndex, icon, iconSize, getFileName(files[i]),
+      const std::string shownName = mode == Mode::PickApp ? files[i] : getFileName(files[i]);
+      drawBrowserCard(renderer, fileCardRect(layout, row), i == selectorIndex, icon, iconSize, shownName,
                       entrySubtitle(files[i]));
     }
   }

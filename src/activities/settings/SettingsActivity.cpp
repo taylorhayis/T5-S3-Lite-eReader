@@ -12,6 +12,9 @@
 #include <string>
 
 #include "BatteryStatusActivity.h"
+#include "BleRemoteActivity.h"
+#include "BlePageTurner.h"
+#include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "CrossPointSettings.h"
 #include "KOReaderSettingsActivity.h"
@@ -41,7 +44,7 @@ constexpr int kPillH = 40;
 constexpr int kCardPadBottom = 18;
 constexpr int kCorner = 18;
 
-enum class RowKind { Toggle, Sleep, TimeZone, Language, Battery, Clock, Action };
+enum class RowKind { Toggle, Sleep, TimeZone, Language, Battery, Clock, Action, BlePageTurner };
 
 struct RowDef {
   StrId label;
@@ -53,6 +56,7 @@ struct RowDef {
 
 constexpr RowDef kPower[] = {
     {StrId::STR_TIME_TO_SLEEP, RowKind::Sleep, nullptr, SettingAction::None},
+    {StrId::STR_BLUETOOTH_PAGE_TURNER, RowKind::BlePageTurner, nullptr, SettingAction::None},
     {StrId::STR_CONFIRM_SHUTDOWN, RowKind::Toggle, &CrossPointSettings::confirmShutdown, SettingAction::None},
     {StrId::STR_RESUME_ON_BOOT, RowKind::Toggle, &CrossPointSettings::resumeReaderOnBoot, SettingAction::None},
     {StrId::STR_BATTERY_STATUS, RowKind::Battery, nullptr, SettingAction::BatteryStatus},
@@ -63,6 +67,7 @@ constexpr RowDef kDisplay[] = {
     {StrId::STR_FLIP_UI, RowKind::Toggle, &CrossPointSettings::flipUi, SettingAction::None},
     {StrId::STR_CUSTOMISE_STATUS_BAR, RowKind::Action, nullptr, SettingAction::CustomiseStatusBar},
     {StrId::STR_LANGUAGE, RowKind::Language, nullptr, SettingAction::Language},
+    {StrId::STR_REMAP_FRONT_BUTTONS, RowKind::Action, nullptr, SettingAction::RemapFrontButtons},
 };
 
 constexpr RowDef kLibrary[] = {
@@ -87,7 +92,8 @@ constexpr RowDef kSystem[] = {
     {StrId::STR_SD_FIRMWARE_UPDATE, RowKind::Action, nullptr, SettingAction::SdFirmwareUpdate},
 };
 
-const char* kRailLabels[kCategoryCount] = {"Power", "Display", "Library", "Network", "System"};
+const StrId kRailLabels[kCategoryCount] = {StrId::STR_CAT_POWER, StrId::STR_CAT_DISPLAY, StrId::STR_CAT_LIBRARY,
+                                          StrId::STR_CAT_NETWORK, StrId::STR_CAT_SYSTEM};
 
 struct RowList {
   const RowDef* rows;
@@ -210,8 +216,8 @@ void drawRailIcon(GfxRenderer& renderer, const int category, const int cx, const
 std::string rowValue(const RowDef& row, const SettingInfo& sleepSetting) {
   switch (row.kind) {
     case RowKind::Toggle:
-      if (row.toggle == nullptr) return "Off";
-      return SETTINGS.*(row.toggle) != 0 ? "On" : "Off";
+      if (row.toggle == nullptr) return tr(STR_STATE_OFF);
+      return SETTINGS.*(row.toggle) != 0 ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
     case RowKind::Sleep: {
       static const char* labels[] = {"1 min", "5 min", "10 min", "15 min", "30 min"};
       const int index = std::clamp<int>(SETTINGS.sleepTimeout, 0, 4);
@@ -239,6 +245,13 @@ std::string rowValue(const RowDef& row, const SettingInfo& sleepSetting) {
       }
       return std::to_string(percent) + "% · " + health;
     }
+    case RowKind::BlePageTurner:
+      if (BLE_PAGE_TURNER.connected()) return tr(STR_BLE_REMOTE_CONNECTED);
+      if (!BLE_PAGE_TURNER.radioOn()) return tr(STR_STATE_OFF);
+      return BLE_PAGE_TURNER.binding().paired() ? BLE_PAGE_TURNER.binding().name.empty()
+                                                     ? tr(STR_BLE_CONNECT)
+                                                     : BLE_PAGE_TURNER.binding().name
+                                               : tr(STR_BLE_NOT_SET);
     case RowKind::Action:
       return "";
   }
@@ -315,8 +328,11 @@ void SettingsActivity::activateRow() {
     requestUpdate();
     return;
   }
-
   auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
+  if (row.kind == RowKind::BlePageTurner) {
+    startActivityForResult(std::make_unique<BleRemoteActivity>(renderer, mappedInput), resultHandler);
+    return;
+  }
   if (row.kind == RowKind::TimeZone) {
     startActivityForResult(std::make_unique<TimeZoneSelectActivity>(renderer, mappedInput), resultHandler);
     return;
@@ -358,10 +374,12 @@ void SettingsActivity::activateRow() {
     case SettingAction::CustomiseStatusBar:
       startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
       break;
+    case SettingAction::RemapFrontButtons:
+      startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
+      break;
     case SettingAction::Time:
     case SettingAction::Language:
     case SettingAction::None:
-    case SettingAction::RemapFrontButtons:
     case SettingAction::DownloadFonts:
       break;
   }
@@ -505,14 +523,15 @@ void SettingsActivity::render(RenderLock&&) {
       renderer.drawRoundedRect(button.x, button.y, button.width, button.height, 2, kCorner, true);
     }
     drawRailIcon(renderer, i, button.x + button.width / 2, button.y + button.height / 2 - 12, !selected);
+    const char* railLabel = I18N.get(kRailLabels[i]);
     int labelFont = UI_12_FONT_ID;
-    if (renderer.getTextWidth(labelFont, kRailLabels[i], EpdFontFamily::BOLD) > button.width - 12) {
+    if (renderer.getTextWidth(labelFont, railLabel, EpdFontFamily::BOLD) > button.width - 12) {
       labelFont = UI_10_FONT_ID;
     }
-    const int labelW = renderer.getTextWidth(labelFont, kRailLabels[i], EpdFontFamily::BOLD);
+    const int labelW = renderer.getTextWidth(labelFont, railLabel, EpdFontFamily::BOLD);
     const int labelH = renderer.getLineHeight(labelFont);
     renderer.drawText(labelFont, button.x + (button.width - labelW) / 2, button.y + button.height - 12 - labelH,
-                      kRailLabels[i], !selected, EpdFontFamily::BOLD);
+                      railLabel, !selected, EpdFontFamily::BOLD);
   }
 
   for (int i = 0; i < list.count && i < kMaxRows; ++i) {

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "AppsActivity.h"
 #include "NotesActivity.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -61,7 +62,7 @@ struct HomeLayout {
   Rect card;
   Rect cover;
   Rect button;
-  Rect tiles[4];
+  Rect tiles[5];
 };
 
 int textColumnWidth(const int pageWidth) { return pageWidth - kSide * 2 - kInner * 2 - kCoverW - 14; }
@@ -75,7 +76,7 @@ HomeLayout layoutHome(const int pageWidth, const int cardY, const int bodyHeight
   layout.button = Rect{layout.card.x + kInner, layout.card.y + cardH - kInner - kButtonH, cardW - kInner * 2, kButtonH};
   const int tileY = layout.card.y + layout.card.height + 16;
   const int tileW = (cardW - kTileGap) / 2;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     const int column = i % 2;
     const int row = i / 2;
     layout.tiles[i] =
@@ -205,7 +206,7 @@ bool containsPoint(const Rect& rect, const int x, const int y) {
 }
 }  // namespace
 
-int HomeActivity::getMenuItemCount() const { return 4 + static_cast<int>(recentBooks.size()); }
+int HomeActivity::getMenuItemCount() const { return 5 + static_cast<int>(recentBooks.size()); }
 
 void HomeActivity::loadHomeDetails() {
   pageLabel.clear();
@@ -528,7 +529,7 @@ bool HomeActivity::onTouchTap(int16_t x, int16_t y) {
     return true;
   }
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     if (!containsPoint(layout.tiles[i], x, y)) continue;
     selectorIndex = static_cast<int>(recentBooks.size()) + i;
     activateSelection(selectorIndex);
@@ -676,17 +677,18 @@ void HomeActivity::render(RenderLock&&) {
     renderer.drawText(UI_12_FONT_ID, groupX + bookGlyphW + 10, continueY, continueText, false, EpdFontFamily::BOLD);
   }
 
-  const char* titles[4] = {tr(STR_BROWSE_FILES), tr(STR_MENU_RECENT_BOOKS), "Notes", tr(STR_SETTINGS_TITLE)};
-  const std::string subtitles[4] = {
+  const char* titles[5] = {tr(STR_BROWSE_FILES), tr(STR_MENU_RECENT_BOOKS), "Notes", tr(STR_SETTINGS_TITLE), "Apps"};
+  const std::string subtitles[5] = {
       countLabel(bookCount, "book", "books"),
       recentCount > 0 ? countLabel(recentCount, "book in progress", "books in progress") : "None in progress",
       countLabel(noteCount, "note", "notes"),
       "Backlight, Wi-Fi & Font",
+      "Load and boot slot 1",
   };
-  const uint8_t* icons[4] = {FolderIcon, RecentIcon, Text24Icon, Settings2Icon};
-  const int iconSizes[4] = {32, 32, 24, 32};
+  const uint8_t* icons[5] = {FolderIcon, RecentIcon, Text24Icon, Settings2Icon, FolderIcon};
+  const int iconSizes[5] = {32, 32, 24, 32, 32};
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     const Rect& tile = layout.tiles[i];
     const bool selected = selectorIndex == static_cast<int>(recentBooks.size()) + i;
     StatusChrome::drawBlockShadow(renderer, tile.x, tile.y, tile.width, tile.height, kTileRadius);
@@ -743,6 +745,9 @@ void HomeActivity::activateSelection(int index) {
     case 3:
       onSettingsOpen();
       break;
+    case 4:
+      onAppsOpen();
+      break;
     default:
       break;
   }
@@ -756,6 +761,10 @@ void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
 
 void HomeActivity::onNotesOpen() {
   startActivityForResult(std::make_unique<NotesActivity>(renderer, mappedInput), [](const ActivityResult&) {});
+}
+
+void HomeActivity::onAppsOpen() {
+  startActivityForResult(std::make_unique<AppsActivity>(renderer, mappedInput), [](const ActivityResult&) {});
 }
 
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }

@@ -5,6 +5,7 @@
 #include <HalTiltSensor.h>
 #include <Logging.h>
 
+#include "BlePageTurner.h"
 #include "activities/RenderLock.h"
 #include "MappedInputManager.h"
 
@@ -37,21 +38,39 @@ struct PageTurnResult {
   bool prev;
   bool next;
   bool fromTilt;
+  // True when the turn came from the BLE remote rather than a physical button
+  // or the tilt sensor. Remote presses have no hold time, so long-press actions
+  // (chapter skip, orientation change) must not fire for them.
+  bool fromBle;
 };
+
+// True when the remote has latched a page turn since the last clearPending().
+// Lets the reader test isPageTurnInputBlocked() before consuming the flag, so a
+// report that arrives mid-render is kept for the next loop instead of dropped.
+inline bool blePageTurnPending() {
+  if (!BLE_PAGE_TURNER.sessionEnabled()) return false;
+  return BLE_PAGE_TURNER.hasPendingForward() || BLE_PAGE_TURNER.hasPendingBack();
+}
+
+inline void ensureBleReaderLink() { BLE_PAGE_TURNER.ensureReaderLink(); }
 
 inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
   const bool usePress = SETTINGS.longPressButtonBehavior == SETTINGS.OFF;
   const bool tiltNext = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedForward();
   const bool tiltPrev = SETTINGS.tiltPageTurn && halTiltSensor.wasTiltedBack();
-  const bool prev = tiltPrev || (usePress ? (input.wasPressed(MappedInputManager::Button::PageBack) ||
-                                             input.wasPressed(MappedInputManager::Button::Left))
-                                          : (input.wasReleased(MappedInputManager::Button::PageBack) ||
-                                             input.wasReleased(MappedInputManager::Button::Left)));
-  const bool next = tiltNext || (usePress ? (input.wasPressed(MappedInputManager::Button::PageForward) ||
-                                             input.wasPressed(MappedInputManager::Button::Right))
-                                          : (input.wasReleased(MappedInputManager::Button::PageForward) ||
-                                             input.wasReleased(MappedInputManager::Button::Right)));
-  return {prev, next, tiltPrev || tiltNext};
+  const bool bleNext = BLE_PAGE_TURNER.sessionEnabled() && BLE_PAGE_TURNER.consumeForward();
+  const bool blePrev = BLE_PAGE_TURNER.sessionEnabled() && BLE_PAGE_TURNER.consumeBack();
+  const bool prev = tiltPrev || blePrev ||
+                    (usePress ? (input.wasPressed(MappedInputManager::Button::PageBack) ||
+                                 input.wasPressed(MappedInputManager::Button::Left))
+                              : (input.wasReleased(MappedInputManager::Button::PageBack) ||
+                                 input.wasReleased(MappedInputManager::Button::Left)));
+  const bool next = tiltNext || bleNext ||
+                    (usePress ? (input.wasPressed(MappedInputManager::Button::PageForward) ||
+                                 input.wasPressed(MappedInputManager::Button::Right))
+                              : (input.wasReleased(MappedInputManager::Button::PageForward) ||
+                                 input.wasReleased(MappedInputManager::Button::Right)));
+  return {prev, next, tiltPrev || tiltNext, blePrev || bleNext};
 }
 
 inline HalDisplay::RefreshMode getReaderDisplayRefreshMode() {

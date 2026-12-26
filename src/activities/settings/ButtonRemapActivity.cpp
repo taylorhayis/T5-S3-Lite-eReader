@@ -63,15 +63,15 @@ void ButtonRemapActivity::loop() {
   }
 
   {
-    // Make sure UI done rendering before accepting another assignment.
-    // This avoids rapid double-presses that can advance the step without a visible redraw.
-    RenderLock lock(*this);
-
     // Wait for a front button press to assign to the current role.
     const int pressedButton = mappedInput.getPressedFrontButton();
     if (pressedButton < 0) {
       return;
     }
+
+    // Make sure UI done rendering before accepting another assignment.
+    // This avoids rapid double-presses that can advance the step without a visible redraw.
+    RenderLock lock(*this);
 
     // Update temporary mapping and advance the remap step.
     // Only accept the press if this hardware button isn't already assigned elsewhere.

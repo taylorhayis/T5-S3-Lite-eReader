@@ -21,6 +21,7 @@
 #include <iterator>
 #include <limits>
 
+#include "BlePageTurner.h"
 #include "BookmarkEntry.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -266,6 +267,8 @@ void EpubReaderActivity::onEnter() {
   // NOTE: This affects layout math and must be applied before any render calls.
   ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
 
+  BLE_PAGE_TURNER.clearPending();
+
   epub->setupCacheDir();
 
   FsFile f;
@@ -314,6 +317,7 @@ void EpubReaderActivity::onEnter() {
 
 void EpubReaderActivity::onExit() {
   Activity::onExit();
+  BLE_PAGE_TURNER.clearPending();
   freePageSnapshot();
 
   // Reset orientation back to portrait for the rest of the UI
@@ -333,6 +337,7 @@ void EpubReaderActivity::loop() {
     return;
   }
 
+  ReaderUtils::ensureBleReaderLink();
   updateRecentsForEndOfBook();
 
   if (automaticPageTurnActive) {
@@ -389,9 +394,17 @@ void EpubReaderActivity::loop() {
   }
 
   if (readingSettingsOpen) {
+    const bool remoteConnected = BLE_PAGE_TURNER.connected();
+    if (remoteConnected != lastRemoteConnected) {
+      lastRemoteConnected = remoteConnected;
+      requestUpdate();
+    }
     if (readingSettings_.loop(mappedInput)) requestUpdate();
-    if (readingSettings_.consumeClose()) {
-      const auto command = readingSettings_.consumeCommand();
+    const auto command = readingSettings_.consumeCommand();
+    if (command == ReaderSettingsOverlay::Command::ConnectRemote) {
+      applyReadingCommand(command);
+      requestUpdate();
+    } else if (readingSettings_.consumeClose()) {
       closeReadingSettings();
       applyReadingCommand(command);
     }
@@ -492,7 +505,14 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  // A remote press can land while the previous page is still being pushed to the
+  // panel. Leave the flag latched so the next loop picks it up instead of
+  // consuming and dropping it.
+  if (ReaderUtils::blePageTurnPending() && ReaderUtils::isPageTurnInputBlocked()) {
+    return;
+  }
+
+  auto [prevTriggered, nextTriggered, fromTilt, fromBle] = ReaderUtils::detectPageTurn(mappedInput);
   if (!prevTriggered && !nextTriggered) {
     return;
   }
@@ -514,7 +534,8 @@ void EpubReaderActivity::loop() {
     return;
   }
 
-  const bool longPress = !fromTilt && mappedInput.getHeldTime() > skipChapterMs;
+  // Remote reports carry no press/release timing, so never treat them as holds.
+  const bool longPress = !fromTilt && !fromBle && mappedInput.getHeldTime() > skipChapterMs;
 
   // Don't skip chapter after screenshot
   if (gpio.wasReleased(HalGPIO::BTN_POWER) && gpio.wasReleased(HalGPIO::BTN_DOWN)) {
@@ -577,8 +598,11 @@ bool EpubReaderActivity::onTouchTap(int16_t x, int16_t y) {
 
   if (readingSettingsOpen) {
     readingSettings_.onTap(renderer, x, y);
-    if (readingSettings_.consumeClose()) {
-      const auto command = readingSettings_.consumeCommand();
+    const auto command = readingSettings_.consumeCommand();
+    if (command == ReaderSettingsOverlay::Command::ConnectRemote) {
+      applyReadingCommand(command);
+      requestUpdate();
+    } else if (readingSettings_.consumeClose()) {
       closeReadingSettings();
       applyReadingCommand(command);
     } else {
@@ -894,6 +918,7 @@ void EpubReaderActivity::openReadingSettings() {
   orientationWhenSettingsOpened = SETTINGS.orientation;
   readingSettings_.prepare();
   readingSettingsOpen = true;
+  lastRemoteConnected = BLE_PAGE_TURNER.connected();
   chromeVisible = false;
   brightnessOpen = false;
   requestUpdate();
@@ -1014,6 +1039,10 @@ void EpubReaderActivity::applyReadingCommand(const ReaderSettingsOverlay::Comman
       break;
     case ReaderSettingsOverlay::Command::Sleep:
       requestShutdown();
+      break;
+    case ReaderSettingsOverlay::Command::ConnectRemote:
+      BLE_PAGE_TURNER.enableUntilSleep();
+      requestUpdate();
       break;
     case ReaderSettingsOverlay::Command::None:
       break;

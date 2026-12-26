@@ -18,6 +18,7 @@
 
 #include <cstring>
 
+#include "BlePageTurner.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "KOReaderCredentialStore.h"
@@ -162,6 +163,9 @@ bool shouldSuppressDeepSleepForDebug() {
 constexpr uint64_t kSoftSleepUs = 36ULL * 60ULL * 60ULL * 1000000ULL;
 
 void sleepUntilReset() {
+  // Tear the BLE stack down before the radio is powered off: NimBLE's host task
+  // and ~100 KB of RAM would otherwise stay allocated across the sleep boundary.
+  BLE_PAGE_TURNER.disableForSleep();
   Board::setBacklightLevel(0);
   halTiltSensor.deepSleep();
   display.deepSleep();
@@ -331,6 +335,8 @@ void setup() {
   I18N.setLanguage(static_cast<Language>(SETTINGS.language));
   KOREADER_STORE.loadFromFile();
   OPDS_STORE.loadFromFile();
+  BLE_PAGE_TURNER.loadFromFile();
+  BLE_PAGE_TURNER.disableForSleep();
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
 
@@ -460,6 +466,8 @@ void loop() {
   }
 
   renderer.setFadingFix(SETTINGS.fadingFix);
+  BLE_PAGE_TURNER.ensureReaderLink();
+  powerManager.setIdleHold(BLE_PAGE_TURNER.sessionEnabled() || BLE_PAGE_TURNER.radioOn());
 
   if (Serial && millis() - lastMemPrint >= 10000) {
     LOG_INF("MEM", "Free: %d bytes, Total: %d bytes, Min Free: %d bytes, MaxAlloc: %d bytes", ESP.getFreeHeap(),
@@ -487,7 +495,7 @@ void loop() {
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.hadTouchActivity() || halTiltSensor.hadActivity() ||
-      activityManager.preventAutoSleep()
+      BLE_PAGE_TURNER.hadActivity() || activityManager.preventAutoSleep()
 #ifdef ENABLE_SERIAL_LOG
       || Serial
 #endif
@@ -540,7 +548,6 @@ void loop() {
       LOG_DBG("MAIN", "BOOT held, toggling backlight");
       powerButtonLongPressHandled = true;
       StatusChrome::toggleBacklightPower();
-      activityManager.requestUpdate();
     }
   } else {
     if (gpio.wasReleased(HalGPIO::BTN_POWER) && !powerButtonLongPressHandled) {
@@ -593,6 +600,15 @@ void loop() {
   if (hasHardwareButtonTap) {
     mappedInputManager.clearInjectedButtonTap();
   }
+  static bool lastBleRadioOn = false;
+  static bool lastBleConnected = false;
+  const bool bleRadioOn = BLE_PAGE_TURNER.radioOn();
+  const bool bleConnected = BLE_PAGE_TURNER.connected();
+  if (bleRadioOn != lastBleRadioOn || bleConnected != lastBleConnected) {
+    lastBleRadioOn = bleRadioOn;
+    lastBleConnected = bleConnected;
+    activityManager.requestUpdate();
+  }
   const unsigned long activityDuration = millis() - activityStartTime;
 
   const unsigned long loopDuration = millis() - loopStartTime;
@@ -610,7 +626,8 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
+    const bool bleHoldCpu = BLE_PAGE_TURNER.sessionEnabled() || BLE_PAGE_TURNER.radioOn();
+    if (!bleHoldCpu && millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       delay(50);

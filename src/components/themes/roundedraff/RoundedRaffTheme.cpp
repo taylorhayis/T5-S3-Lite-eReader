@@ -12,6 +12,7 @@
 
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "components/StatusChrome.h"
 #include "network/WifiRadio.h"
 #include "components/icons/cover.h"
 #include "fontIds.h"
@@ -105,7 +106,9 @@ void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const 
   (void)subtitleRole;
   const int sidePadding = RoundedRaffMetrics::values.contentSidePadding;
   if (title == nullptr && (leadingLabel == nullptr || leadingLabel[0] == '\0')) {
-    drawWifiOnMark(renderer, rect.x + rect.width - sidePadding, rect.y + 14);
+    int markRight = rect.x + rect.width - sidePadding;
+    markRight -= StatusChrome::drawBtOnMark(renderer, markRight, rect.y + 13);
+    drawWifiOnMark(renderer, markRight, rect.y + 14);
     return;
   }
   const int titleX = rect.x + sidePadding;
@@ -132,8 +135,10 @@ void RoundedRaffTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const 
     renderer.drawText(SMALL_FONT_ID, titleX, rect.y + 2, leadingLabel);
   }
 
-  const int wifiMarkWidth = drawWifiOnMark(renderer, batteryGroupLeftX - 8, titleY);
-  batteryGroupLeftX -= wifiMarkWidth;
+  int markRight = batteryGroupLeftX - 8;
+  markRight -= StatusChrome::drawBtOnMark(renderer, markRight, titleY - 1);
+  const int wifiMarkWidth = drawWifiOnMark(renderer, markRight, titleY);
+  batteryGroupLeftX = markRight - wifiMarkWidth;
 
   if (title != nullptr) {
     const int maxTextWidth = std::max(0, batteryGroupLeftX - 20 - titleX);

@@ -20,6 +20,8 @@ int ruleY(const GfxRenderer& renderer);
 int contentTop(const GfxRenderer& renderer);
 
 void drawRightCluster(GfxRenderer& renderer, int pageWidth);
+// Bluetooth rune. Returns the width used, or 0 when the radio is off.
+int drawBtOnMark(const GfxRenderer& renderer, int rightX, int y);
 void drawRule(GfxRenderer& renderer, int pageWidth);
 Rect backlightHitRect(const GfxRenderer& renderer, int pageWidth);
 

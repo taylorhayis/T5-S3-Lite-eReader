@@ -44,6 +44,7 @@ class EpubReaderActivity final : public Activity {
   bool recentsEntryRemoved = false;
   bool chromeVisible = false;
   bool readingSettingsOpen = false;
+  bool lastRemoteConnected = false;
   bool bookMenuOpen = false;
   bool brightnessOpen = false;
   // Clean page kept while a menu or the brightness modal is open, so closing

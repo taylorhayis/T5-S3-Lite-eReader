@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 
-DEV_ENVIRONMENTS = {'t5s3-pro'}
+DEV_ENVIRONMENTS = {'t5s3-pro', 'hello-app'}
 
 
 def warn(msg):

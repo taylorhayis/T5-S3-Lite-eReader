@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <string>
 
+#include "BlePageTurner.h"
 #include "CrossPointSettings.h"
 #include "fontIds.h"
 #include "network/WifiRadio.h"
@@ -43,6 +44,23 @@ void drawBatteryGlyph(const GfxRenderer& renderer, const int x, const int y, con
   }
 }
 
+int drawBtMark(const GfxRenderer& renderer, const int rightX, const int y) {
+  constexpr int width = 12;
+  constexpr int height = 16;
+  const int x = rightX - width;
+  const int top = y;
+  const int midX = x + width / 2;
+  const int midY = top + height / 2;
+  renderer.drawLine(midX, top, midX, top + height, 2, true);
+  renderer.drawLine(midX, top, x + width - 1, top + 4, 2, true);
+  renderer.drawLine(x + width - 1, top + 4, midX, midY, 2, true);
+  renderer.drawLine(midX, midY, x + width - 1, top + height - 4, 2, true);
+  renderer.drawLine(x + width - 1, top + height - 4, midX, top + height, 2, true);
+  renderer.drawLine(x + 1, top + 4, midX, midY, 2, true);
+  renderer.drawLine(x + 1, top + height - 4, midX, midY, 2, true);
+  return width + 8;
+}
+
 }  // namespace
 
 int statusLine(const GfxRenderer& renderer) { return renderer.getLineHeight(UI_12_FONT_ID); }
@@ -72,9 +90,20 @@ void drawRightCluster(GfxRenderer& renderer, const int pageWidth) {
   renderer.drawText(UI_12_FONT_ID, cursorX, kStatusY, brightnessLabel.c_str());
   cursorX -= 6 + 14;
   drawSun(renderer, cursorX, kStatusY + (statusLineHeight - 14) / 2);
+  int markRight = cursorX - 10;
   if (wifiRadioIsOn()) {
-    drawWifiOnMark(renderer, cursorX - 10, kStatusY);
+    markRight -= drawWifiOnMark(renderer, markRight, kStatusY);
   }
+  if (BLE_PAGE_TURNER.radioOn()) {
+    drawBtMark(renderer, markRight, kStatusY + 1);
+  }
+}
+
+int drawBtOnMark(const GfxRenderer& renderer, const int rightX, const int y) {
+  if (!BLE_PAGE_TURNER.radioOn()) {
+    return 0;
+  }
+  return drawBtMark(renderer, rightX, y);
 }
 
 void drawRule(GfxRenderer& renderer, const int pageWidth) {

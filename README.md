@@ -24,7 +24,7 @@ This is a personal English reader, version 1.0.3. The UI, the home screen, and t
 
 Build target: `t5s3-pro`.
 
-The photos below are this firmware on the Lite.
+The photos below are this firmware on the Lite. Home now also has an Apps tile, and the reading card has a Connect button on the right.
 
 ## Home
 
@@ -32,14 +32,17 @@ The photos below are this firmware on the Lite.
 
 The top row is the clock, the front light, and the battery. Tap the sun to change the light. The card is 0 to 100, with − and + on either side of the slider for one step at a time. Hold BOOT anywhere to turn the light off or on without moving the slider.
 
+When Bluetooth is on, a Bluetooth mark sits next to the light. It is gone when Bluetooth is off.
+
 **Now Reading** shows the cover, title, author, page, a progress bar, the percent through the book, and the chapter. **Continue Reading** opens it.
 
-Under that are four tiles:
+Under that are five tiles:
 
 - **Browse Files** — books on the card. Tap a file to open it, rename it, or delete it.
 - **Recent Books** — how many are still in progress.
 - **Notes** — plain text files in `/Notes`.
-- **Settings** — backlight, Wi-Fi, and the rest.
+- **Settings** — backlight, Wi-Fi, the page turner, and the rest.
+- **Apps** — load a `.bin` from `/apps` into slot 1, then boot it.
 
 ## Reading
 
@@ -53,7 +56,9 @@ Tap the left third for the previous page and the right third for the next. Tap t
 
 <img src="docs/README_img/reader-settings.png" width="320" alt="Reading settings over the page. Tabs run down the left, with the setting cards on the right.">
 
-A tap in the middle of the page opens this card. It starts on **Book**. Five tabs:
+A tap in the middle of the page opens this card. It starts on **Book**. **Back** is on the left. **Connect to Remote** or **Remote Connected** is on the right, with a Bluetooth mark. Tapping Connect turns Bluetooth on for this session and leaves the card open.
+
+Five tabs:
 
 - **Book** — backlight, select chapter, go to a percent, save the page as a note, and sleep.
 - **Screen** — display mode (Quality, Standard, Fast), orientation, anti-alias.
@@ -67,14 +72,42 @@ A tap in the middle of the page opens this card. It starts on **Book**. Five tab
 
 **Select Chapter** is a paged list. The corner shows which page of the list you are on. **Page Up** and **Page Down** move through it.
 
+## Bluetooth page turner
+
+Bluetooth stays off after boot, after wake, and after sleep. Opening a book does not turn it on. Pairing is saved on the card in `/.crosspoint/bluetooth.json`.
+
+Turn it on in one of two places:
+
+- The reading card: tap **Connect to Remote**.
+- Settings → Power → **Page Turner Remote**: the first row is **Bluetooth**, ON or OFF.
+
+ON connects the saved remote and holds the link until the reader sleeps. A drop while that session is on reconnects. Sleep, and the next boot, start with Bluetooth off again.
+
+While Bluetooth is on, the CPU stays up so the link can live. After 3 seconds idle with Bluetooth off, the reader still drops the CPU the way it did before.
+
+**Page Turner Remote** is also where you pair, bind the two buttons, connect, test, and clear the saved remote.
+
+## Apps
+
+Slot 0 is always this reader. Slot 1 holds the last app you loaded.
+
+**Apps** has two rows:
+
+- **Load app** — pick a `.bin` from `/apps`. It is written into slot 1. The reader stays up.
+- **Boot app** — restart into slot 1. Reset returns to the reader.
+
+Put app images in `/apps` on the card. USB is serial only. It cannot mount the card.
+
+A new app starts from `src/apps/hello-world`. Copy that folder, give it a PlatformIO env, and build the `.bin`.
+
 ## Settings
 
 <img src="docs/README_img/settings-power.png" width="320" alt="Settings, Power selected. Time to Sleep is 10 minutes, Confirm Off is off, Resume on Boot is on, and the battery reads 76 percent, Good.">
 
 A rail on the left, one card per setting on the right. The value is a pill. On is filled in.
 
-- **Power** — time to sleep (1, 5, 10, 15, or 30 minutes), confirm before power off, resume the book on boot, and the battery. The battery pill is the percent, then Good (60% and up), Fair (30% and up), or Low.
-- **Display** — hide the clock, flip the UI for the other hand, the reader status bar, and language.
+- **Power** — time to sleep (1, 5, 10, 15, or 30 minutes), the page turner remote, confirm before power off, resume the book on boot, and the battery. The battery pill is the percent, then Good (60% and up), Fair (30% and up), or Low. The page turner pill is Off, Remote Connected, or the saved remote name.
+- **Display** — hide the clock, flip the UI for the other hand, the reader status bar, language, and remap the front buttons.
 - **Library** — show hidden files, drop a finished book from Recent Books, and move a finished EPUB into `/Read`.
 - **Network** — saved Wi-Fi, file transfer, KOReader sync, and OPDS. File transfer asks you to join a network, connect to Calibre, or start a hotspot. The radio stays off until you open one of these.
 - **System** — set the clock and the time zone, clear the reading cache, check for an update, or install a `.bin` from the card.
@@ -83,7 +116,7 @@ A rail on the left, one card per setting on the right. The value is a pill. On i
 
 EPUB, TXT, Markdown, and XTC. Your place is kept.
 
-Put books in `/` or `/Books` on the card. Settings, progress, and the cover cache live in `/.crosspoint/`. Fonts are `.cpfont` files under `/.fonts/`.
+Put books in `/` or `/Books` on the card. Settings, progress, and the cover cache live in `/.crosspoint/`. Fonts are `.cpfont` files under `/.fonts/`. App images go in `/apps`.
 
 ## Where it came from
 

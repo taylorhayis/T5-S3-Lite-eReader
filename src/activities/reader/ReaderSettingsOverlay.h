@@ -13,7 +13,7 @@ class MappedInputManager;
 // The reader settings card drawn over the current page.
 class ReaderSettingsOverlay {
  public:
-  enum class Command : uint8_t { None, SelectChapter, GoToPercent, SaveNote, Sleep };
+  enum class Command : uint8_t { None, SelectChapter, GoToPercent, SaveNote, Sleep, ConnectRemote };
 
   void prepare();
   bool loop(MappedInputManager& input);
@@ -24,7 +24,7 @@ class ReaderSettingsOverlay {
   bool readerSettingsChanged() const { return changed_; }
 
  private:
-  enum class RowKind : uint8_t { Setting, Chapter, Percent, Note, Sleep };
+  enum class RowKind : uint8_t { Setting, Chapter, Percent, Note, Sleep, ConnectRemote };
 
   struct Row {
     int settingIndex = -1;

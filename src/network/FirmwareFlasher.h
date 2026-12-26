@@ -48,6 +48,13 @@ using ProgressCb = void (*)(size_t written, size_t total, void* ctx);
 // the defense-in-depth check.
 Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated = false);
 
+// Write an app image into slot 1 (ota_1) and leave the boot slot unchanged.
+// The reader in slot 0 is never the destination.
+Result installAppSlotFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx);
+
+// True when slot 1 starts with an ESP image header.
+bool appSlotHasImage();
+
 // Full-image integrity check that mirrors the bootloader's verification:
 // header magic, segment table walk, XOR checksum, and SHA256 trailer (when
 // hash_appended == 1). Run this before flashing a candidate firmware so a

@@ -12,6 +12,7 @@
 
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "components/StatusChrome.h"
 #include "network/WifiRadio.h"
 #include "components/icons/book.h"
 #include "components/icons/book24.h"
@@ -151,7 +152,9 @@ void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (showBatteryPercentage) {
     batteryGroupLeft -= renderer.getTextWidth(SMALL_FONT_ID, "100%") + BaseTheme::batteryPercentSpacing;
   }
-  drawWifiOnMark(renderer, batteryGroupLeft - 6, rect.y + 5);
+  int markRight = batteryGroupLeft - 6;
+  markRight -= StatusChrome::drawBtOnMark(renderer, markRight, rect.y + 4);
+  drawWifiOnMark(renderer, markRight, rect.y + 5);
   drawBatteryRight(renderer,
                    Rect{batteryX, rect.y + 5, LyraMetrics::values.batteryWidth, LyraMetrics::values.batteryHeight},
                    showBatteryPercentage);

@@ -53,6 +53,8 @@ void TxtReaderActivity::onEnter() {
 
   ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
 
+  BLE_PAGE_TURNER.clearPending();
+
   txt->setupCacheDir();
 
   // Save current txt as last opened file and add to recent books
@@ -70,6 +72,7 @@ void TxtReaderActivity::onEnter() {
 
 void TxtReaderActivity::onExit() {
   Activity::onExit();
+  BLE_PAGE_TURNER.clearPending();
 
   // Reset orientation back to portrait for the rest of the UI
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
@@ -82,6 +85,7 @@ void TxtReaderActivity::onExit() {
 }
 
 void TxtReaderActivity::loop() {
+  ReaderUtils::ensureBleReaderLink();
   // Long press BACK (1s+) goes to file selection
   if (mappedInput.isPressed(MappedInputManager::Button::Back) && mappedInput.getHeldTime() >= ReaderUtils::GO_HOME_MS) {
     activityManager.goToFileBrowser(txt ? txt->getPath() : "");
@@ -95,7 +99,12 @@ void TxtReaderActivity::loop() {
     return;
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  // Keep a remote press latched until the panel is free to act on it.
+  if (ReaderUtils::blePageTurnPending() && ReaderUtils::isPageTurnInputBlocked()) {
+    return;
+  }
+
+  auto [prevTriggered, nextTriggered, fromTilt, fromBle] = ReaderUtils::detectPageTurn(mappedInput);
   if (!prevTriggered && !nextTriggered) {
     return;
   }

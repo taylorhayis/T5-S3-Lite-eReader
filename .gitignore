@@ -21,3 +21,6 @@ build
 webUI/
 Other/
 firmware/*.bin
+src/apps/marauder/
+
+cursistLogs/

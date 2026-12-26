@@ -37,6 +37,7 @@ class HomeActivity final : public Activity {
   void onRecentsOpen();
   void onSettingsOpen();
   void onNotesOpen();
+  void onAppsOpen();
   void onOpdsBrowserOpen();
   void activateSelection(int index);
 

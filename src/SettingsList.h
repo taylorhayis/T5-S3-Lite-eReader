@@ -159,6 +159,8 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
                           "longPressButtonBehavior", StrId::STR_CAT_CONTROLS),
         SettingInfo::Toggle(StrId::STR_DOUBLE_CLICK_HOME, &CrossPointSettings::doubleClickHomeMenu,
                             "doubleClickHomeMenu", StrId::STR_CAT_CONTROLS),
+        SettingInfo::Toggle(StrId::STR_BLUETOOTH_PAGE_TURNER, &CrossPointSettings::blePageTurn, "blePageTurn",
+                            StrId::STR_CAT_CONTROLS),
 
         // --- System ---
         SettingInfo::Enum(StrId::STR_TIME_TO_SLEEP, &CrossPointSettings::sleepTimeout,

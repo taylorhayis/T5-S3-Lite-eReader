@@ -589,6 +589,7 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
     return;
   }
   (void)turnOffScreen;
+  refreshing_ = true;
 
   renderBwToPanelCanvas();
 
@@ -630,6 +631,7 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
   forcedRefreshPending = false;
   pendingDisplayEffect = EFFECT_NONE;
   grayscaleBaseCaptured = false;
+  refreshing_ = false;
 }
 
 void HalDisplay::refreshDisplay(HalDisplay::RefreshMode mode, bool turnOffScreen) { displayBuffer(mode, turnOffScreen); }
@@ -737,6 +739,7 @@ void HalDisplay::displayGrayBuffer(HalDisplay::RefreshMode mode) {
     return;
   }
 
+  refreshing_ = true;
   renderGrayToPanelCanvas();
 
   if (forcedRefreshPending && (mode == FAST_REFRESH || mode == BALANCED_REFRESH)) {
@@ -755,6 +758,7 @@ void HalDisplay::displayGrayBuffer(HalDisplay::RefreshMode mode) {
   forceFullRefresh = false;
   pendingDisplayEffect = EFFECT_NONE;
   grayscaleBaseCaptured = false;
+  refreshing_ = false;
 }
 
 uint16_t HalDisplay::getDisplayWidth() const { return DISPLAY_WIDTH; }

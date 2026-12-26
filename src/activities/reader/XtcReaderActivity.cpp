@@ -7,6 +7,8 @@
 
 #include "XtcReaderActivity.h"
 
+#include "BlePageTurner.h"
+
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -35,6 +37,8 @@ void XtcReaderActivity::onEnter() {
 
   pagesUntilFullRefresh = ReaderUtils::initialPagesUntilFullRefresh(initialRefreshMode);
 
+  BLE_PAGE_TURNER.clearPending();
+
   xtc->setupCacheDir();
 
   // Load saved progress
@@ -53,6 +57,7 @@ void XtcReaderActivity::onEnter() {
 
 void XtcReaderActivity::onExit() {
   Activity::onExit();
+  BLE_PAGE_TURNER.clearPending();
 
   APP_STATE.readerActivityLoadCount = 0;
   APP_STATE.saveToFile();
@@ -60,6 +65,7 @@ void XtcReaderActivity::onExit() {
 }
 
 void XtcReaderActivity::loop() {
+  ReaderUtils::ensureBleReaderLink();
   // Enter chapter selection activity
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     openChapterSelection();
@@ -77,7 +83,12 @@ void XtcReaderActivity::loop() {
     return;
   }
 
-  auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
+  // Keep a remote press latched until the panel is free to act on it.
+  if (ReaderUtils::blePageTurnPending() && ReaderUtils::isPageTurnInputBlocked()) {
+    return;
+  }
+
+  auto [prevTriggered, nextTriggered, fromTilt, fromBle] = ReaderUtils::detectPageTurn(mappedInput);
 
   if (!prevTriggered && !nextTriggered) {
     return;
@@ -99,8 +110,8 @@ void XtcReaderActivity::loop() {
     return;
   }
 
-  const bool skipPages =
-      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && mappedInput.getHeldTime() > skipPageMs;
+  const bool skipPages = !fromTilt && !fromBle && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP &&
+                         mappedInput.getHeldTime() > skipPageMs;
   const int skipAmount = skipPages ? 10 : 1;
 
   if (prevTriggered) {

@@ -14,6 +14,8 @@
 #include "I18n.h"
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
+#include "BlePageTurner.h"
+#include "components/StatusChrome.h"
 #include "network/WifiRadio.h"
 #include "components/icons/book.h"
 #include "components/icons/folder.h"
@@ -529,7 +531,9 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (showBatteryPercentage) {
     batteryGroupLeft -= renderer.getTextWidth(SMALL_FONT_ID, "100%") + batteryPercentSpacing;
   }
-  const int wifiMarkWidth = drawWifiOnMark(renderer, batteryGroupLeft - 6, rect.y + 5);
+  int markRight = batteryGroupLeft - 6;
+  markRight -= StatusChrome::drawBtOnMark(renderer, markRight, rect.y + 4);
+  const int wifiMarkWidth = drawWifiOnMark(renderer, markRight, rect.y + 5);
   drawBatteryRight(renderer,
                    Rect{batteryX, rect.y + 5, BaseMetrics::values.batteryWidth, BaseMetrics::values.batteryHeight},
                    showBatteryPercentage);
@@ -542,7 +546,7 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
     const int leadingWidth =
         (leadingLabel != nullptr && leadingLabel[0] != '\0') ? renderer.getTextWidth(SMALL_FONT_ID, leadingLabel) + 12 : 0;
     const int titleAreaX = rect.x + BaseMetrics::values.contentSidePadding + leadingWidth;
-    const int titleAreaRight = batteryGroupLeft - 12 - wifiMarkWidth;
+    const int titleAreaRight = markRight - 12 - wifiMarkWidth;
     const int titleAreaWidth = std::max(0, titleAreaRight - titleAreaX);
     auto truncatedTitle =
         truncatedTextForRole(renderer, UI_12_FONT_ID, titleRole, title, titleAreaWidth, EpdFontFamily::BOLD);
@@ -1003,7 +1007,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       SETTINGS.statusBarClock != CrossPointSettings::STATUS_BAR_CLOCK_MODE::STATUS_BAR_CLOCK_HIDE;
   const bool hasStatusTextLine =
       SETTINGS.statusBarBookProgressPercentage || SETTINGS.statusBarChapterPageCount || SETTINGS.statusBarBattery ||
-      showClock || !title.empty();
+      showClock || !title.empty() || wifiRadioIsOn() || BLE_PAGE_TURNER.radioOn();
 
   // Draw Progress Text
   const auto screenHeight = renderer.getScreenHeight();
@@ -1020,6 +1024,7 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   const int rightClusterX = renderer.getScreenWidth() - metrics.statusBarHorizontalMargin - orientedMarginRight;
   int leftClusterWidth = 0;
   int rightClusterWidth = drawWifiOnMark(renderer, rightClusterX, textY);
+  rightClusterWidth += StatusChrome::drawBtOnMark(renderer, rightClusterX - rightClusterWidth, textY);
 
   if (SETTINGS.statusBarBookProgressPercentage || SETTINGS.statusBarChapterPageCount) {
     // Right aligned text for progress counter

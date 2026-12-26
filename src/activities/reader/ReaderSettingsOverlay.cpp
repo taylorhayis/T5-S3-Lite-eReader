@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 
+#include "BlePageTurner.h"
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "SdCardFontGlobals.h"
@@ -70,6 +71,7 @@ int cardHeight(const GfxRenderer& renderer) {
 struct ModalLayout {
   Rect card;
   Rect back;
+  Rect connect;
   Rect rail[kCategories];
   Rect rows[kMaxRows];
   int dividerX;
@@ -103,6 +105,11 @@ ModalLayout layoutModal(const GfxRenderer& renderer) {
   }
   layout.card = Rect{cardX, cardY, cardW, cardH};
   layout.back = StatusChrome::backButtonRect(renderer, cardX + 14, cardY + 14);
+  const char* connectLabel =
+      BLE_PAGE_TURNER.connected() ? tr(STR_BLE_REMOTE_CONNECTED) : tr(STR_BLE_CONNECT_TO_REMOTE);
+  const int connectTextW = renderer.getTextWidth(UI_12_FONT_ID, connectLabel, EpdFontFamily::BOLD);
+  const int connectW = 16 + 14 + 8 + connectTextW + 14;
+  layout.connect = Rect{cardX + cardW - 14 - connectW, cardY + 14, connectW, backH};
   const int innerY = layout.back.y + layout.back.height + 16;
   const int railSize = std::max(72, (stack - (kCategories - 1) * kRailGap) / kCategories);
   const int railX = cardX + 14;
@@ -221,6 +228,8 @@ const char* ReaderSettingsOverlay::bookActionLabel(const RowKind kind) const {
       return "Save Page to Note";
     case RowKind::Sleep:
       return "Sleep";
+    case RowKind::ConnectRemote:
+      return tr(STR_BLE_CONNECT_TO_REMOTE);
     case RowKind::Setting:
       break;
   }
@@ -364,6 +373,10 @@ void ReaderSettingsOverlay::activateRow() {
       command_ = Command::Sleep;
       close_ = true;
       return;
+    case RowKind::ConnectRemote:
+      command_ = Command::ConnectRemote;
+      close_ = true;
+      return;
     case RowKind::Setting:
       break;
   }
@@ -471,6 +484,10 @@ bool ReaderSettingsOverlay::onTap(const GfxRenderer& renderer, const int x, cons
   }
 
   const ModalLayout layout = layoutModal(renderer);
+  if (containsPoint(layout.connect, x, y)) {
+    command_ = Command::ConnectRemote;
+    return true;
+  }
   if (containsPoint(layout.back, x, y)) {
     close_ = true;
     return true;
@@ -502,13 +519,42 @@ void ReaderSettingsOverlay::draw(GfxRenderer& renderer) {
   StatusChrome::drawBlockShadow(renderer, layout.card.x, layout.card.y, layout.card.width, layout.card.height, 20);
   renderer.fillRoundedRect(layout.card.x, layout.card.y, layout.card.width, layout.card.height, 20, Color::White);
   renderer.drawRoundedRect(layout.card.x, layout.card.y, layout.card.width, layout.card.height, 3, 20, true);
+  const bool remoteConnected = BLE_PAGE_TURNER.connected();
+  const char* connectLabel = remoteConnected ? tr(STR_BLE_REMOTE_CONNECTED) : tr(STR_BLE_CONNECT_TO_REMOTE);
+  if (remoteConnected) {
+    renderer.fillRoundedRect(layout.connect.x, layout.connect.y, layout.connect.width, layout.connect.height,
+                             layout.connect.height / 2, Color::Black);
+  } else {
+    renderer.fillRoundedRect(layout.connect.x, layout.connect.y, layout.connect.width, layout.connect.height,
+                             layout.connect.height / 2, Color::White);
+    renderer.drawRoundedRect(layout.connect.x, layout.connect.y, layout.connect.width, layout.connect.height, 2,
+                             layout.connect.height / 2, true);
+  }
+  const int runeX = layout.connect.x + 12;
+  const int runeY = layout.connect.y + (layout.connect.height - 16) / 2;
+  const int runeMidX = runeX + 6;
+  const int runeMidY = runeY + 8;
+  const bool runeInk = !remoteConnected;
+  renderer.drawLine(runeMidX, runeY, runeMidX, runeY + 16, 2, runeInk);
+  renderer.drawLine(runeMidX, runeY, runeX + 11, runeY + 4, 2, runeInk);
+  renderer.drawLine(runeX + 11, runeY + 4, runeMidX, runeMidY, 2, runeInk);
+  renderer.drawLine(runeMidX, runeMidY, runeX + 11, runeY + 12, 2, runeInk);
+  renderer.drawLine(runeX + 11, runeY + 12, runeMidX, runeY + 16, 2, runeInk);
+  renderer.drawLine(runeX + 1, runeY + 4, runeMidX, runeMidY, 2, runeInk);
+  renderer.drawLine(runeX + 1, runeY + 12, runeMidX, runeMidY, 2, runeInk);
+  const int connectTextH = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawText(UI_12_FONT_ID, layout.connect.x + 30, layout.connect.y + (layout.connect.height - connectTextH) / 2,
+                    connectLabel, runeInk, EpdFontFamily::BOLD);
   StatusChrome::drawBackButton(renderer, layout.back);
 
   const char* title = tr(STR_CAT_READER);
   const int titleW = renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD);
   const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
-  renderer.drawText(UI_12_FONT_ID, layout.card.x + (layout.card.width - titleW) / 2,
-                    layout.back.y + (layout.back.height - titleH) / 2, title, true, EpdFontFamily::BOLD);
+  const int titleX = layout.card.x + (layout.card.width - titleW) / 2;
+  if (titleX > layout.back.x + layout.back.width + 8 && titleX + titleW < layout.connect.x - 8) {
+    renderer.drawText(UI_12_FONT_ID, titleX, layout.back.y + (layout.back.height - titleH) / 2, title, true,
+                      EpdFontFamily::BOLD);
+  }
   const int ruleY = layout.back.y + layout.back.height + 10;
   renderer.drawLine(layout.card.x + 12, ruleY, layout.card.x + layout.card.width - 12, ruleY, 2, true);
 
